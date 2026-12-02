@@ -123,6 +123,13 @@ def analyze_portfolio_risk(payload: RiskAnalyzePortfolioRequest, db: Session = D
     if not payload.items:
         raise HTTPException(status_code=400, detail="Portfolio must contain at least one asset allocation.")
 
+    total_weight = sum(item.weight_pct for item in payload.items)
+    if abs(total_weight - 100.0) > 0.5:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Total allocation must equal 100.0%. Current total is {total_weight:.1f}%."
+        )
+
     symbols = [item.symbol.upper() for item in payload.items]
     weights_dict = {item.symbol.upper(): float(item.weight_pct) for item in payload.items}
 

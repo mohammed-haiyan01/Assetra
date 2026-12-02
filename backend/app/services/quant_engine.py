@@ -152,9 +152,13 @@ def compute_portfolio_simulation(
     expected_cagr = ((end_val / max(initial_amount, 1e-8)) ** (1.0 / years) - 1.0) * 100.0
 
     # 3. Portfolio Annualized Volatility using Covariance matrix
-    cov_matrix = np.cov(daily_returns_mat, rowvar=False) * float(annualization_days)
-    if cov_matrix.ndim == 0:
-        cov_matrix = np.array([[float(cov_matrix)]])
+    if daily_returns_mat.shape[0] < 2:
+        cov_matrix = np.zeros((len(symbols), len(symbols)), dtype=float)
+    else:
+        cov_matrix = np.cov(daily_returns_mat, rowvar=False) * float(annualization_days)
+        if cov_matrix.ndim == 0:
+            cov_matrix = np.array([[float(cov_matrix)]])
+    cov_matrix = np.nan_to_num(cov_matrix, nan=0.0)
 
     port_variance = float(np.dot(weights.T, np.dot(cov_matrix, weights)))
     ann_volatility = np.sqrt(max(port_variance, 1e-8)) * 100.0
@@ -199,9 +203,12 @@ def compute_portfolio_simulation(
         risk_category = "Aggressive (Very High Risk)"
 
     # 8. Pearson Correlation Matrix: K x K
-    corr_matrix = np.corrcoef(daily_returns_mat, rowvar=False)
-    if corr_matrix.ndim == 0:
-        corr_matrix = np.array([[1.0]])
+    if daily_returns_mat.shape[0] < 2:
+        corr_matrix = np.eye(len(symbols), dtype=float)
+    else:
+        corr_matrix = np.corrcoef(daily_returns_mat, rowvar=False)
+        if corr_matrix.ndim == 0:
+            corr_matrix = np.array([[1.0]])
     corr_matrix = np.nan_to_num(corr_matrix, nan=0.0)
     corr_matrix_list = np.round(corr_matrix, 2).tolist()
 
