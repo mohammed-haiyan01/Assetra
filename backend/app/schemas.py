@@ -177,3 +177,59 @@ class AIChatResponse(BaseModel):
     educational_concepts: List[str] = []
     suggested_followups: List[str] = []
     disclaimer: str = "Assetra is an educational simulator. Not financial advice. Historical simulations do not guarantee future returns."
+
+
+class TimeActivityCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    hours: float = Field(..., gt=0, le=168)
+    output_count: float = Field(0.0, ge=0.0)
+    output_unit: str = Field("tasks", min_length=1, max_length=30)
+    color: Optional[str] = "#10B981"
+
+
+class TimeActivityUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=80)
+    hours: Optional[float] = Field(None, gt=0, le=168)
+    output_count: Optional[float] = Field(None, ge=0.0)
+    output_unit: Optional[str] = Field(None, min_length=1, max_length=30)
+    color: Optional[str] = None
+
+
+class TimeActivityComputed(BaseModel):
+    id: int
+    name: str
+    hours: float
+    output_count: float
+    output_unit: str
+    output_per_hour: float
+    time_share_pct: float
+    is_productive: bool
+    color: str
+
+
+class TimeROISummary(BaseModel):
+    total_hours: float
+    productive_hours: float
+    non_productive_hours: float
+    time_roi_pct: float
+    total_output: float
+    overall_output_per_hour: float
+    disclaimer: str = "Time ROI is a simplified productivity metric and does not represent financial return."
+
+
+class WeeklyTrendPoint(BaseModel):
+    day: str
+    productive_hours: float
+    non_productive_hours: float
+    total_hours: float
+    output_count: float
+    time_roi_pct: float
+
+
+class TimeROIDashboardResponse(BaseModel):
+    activities: List[TimeActivityComputed]
+    summary: TimeROISummary
+    top_productive_activities: List[TimeActivityComputed]
+    low_output_activities: List[TimeActivityComputed]
+    weekly_trend: List[WeeklyTrendPoint]
+    ai_insight: str

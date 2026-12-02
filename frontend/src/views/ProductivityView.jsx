@@ -1,188 +1,396 @@
 import React, { useState, useEffect } from 'react';
 import {
-  CheckSquare,
-  Square,
   Sparkles,
-  BookOpen,
-  Sliders,
-  ShieldCheck,
+  TrendingUp,
   Clock,
-  Layers
+  CheckCircle2,
+  AlertTriangle,
+  BarChart3,
+  Award,
+  ArrowRight
 } from 'lucide-react';
+import {
+  BarChart,
+  Bar,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  Cell
+} from 'recharts';
+import { api } from '../services/api';
 
-const DEFAULT_TASKS = [
-  { id: 't1', label: 'Explore all 6 asset classes (Indian Stocks, US Stocks, Gold, MF, Forex, Crypto)', done: true, route: '/assets' },
-  { id: 't2', label: 'Build and save a diversified multi-asset portfolio in Simulator', done: false, route: '/simulator' },
-  { id: 't3', label: 'Inspect Pearson correlation heatmap & 1-Day VaR (95%) in Risk Analysis', done: false, route: '/risk' },
-  { id: 't4', label: 'Run a What-If Scenario Comparison between balanced and growth mixes', done: false, route: '/scenarios' },
-  { id: 't5', label: 'Model a 10-year Time ROI compounding horizon with inflation adjustment', done: false, route: '/time-roi' },
-  { id: 't6', label: 'Ask the AI Assistant to interpret portfolio volatility and HHI score', done: false, route: '/assistant' },
-];
+function formatHours(h) {
+  const num = Number(h || 0);
+  return `${Number.isInteger(num) ? num : Number(num.toFixed(2))} h`;
+}
+
+function formatNum(v) {
+  const num = Number(v || 0);
+  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+}
 
 export default function ProductivityView({
-  assets,
-  savedSimulations,
   currentPortfolio,
   onNavigatePath,
   onAskAI
 }) {
-  const [tasks, setTasks] = useState(() => {
-    try {
-      const saved = localStorage.getItem('assetra_productivity_tasks');
-      return saved ? JSON.parse(saved) : DEFAULT_TASKS;
-    } catch {
-      return DEFAULT_TASKS;
-    }
-  });
-
-  const [notes, setNotes] = useState(() => {
-    try {
-      return localStorage.getItem('assetra_research_notes') || 'Notes: Compare Gold 24K (benchmark) correlation against NVDA & BTC.';
-    } catch {
-      return '';
-    }
-  });
+  const [dashboard, setDashboard] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    try {
-      localStorage.setItem('assetra_productivity_tasks', JSON.stringify(tasks));
-    } catch {
-      // ignore
-    }
-  }, [tasks]);
+    let active = true;
+    const load = async () => {
+      setLoading(true);
+      setErrorMsg('');
+      try {
+        const res = await api.getTimeROI();
+        if (active) setDashboard(res);
+      } catch (err) {
+        if (active) setErrorMsg(err.message || 'Could not load Productivity analytics.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('assetra_research_notes', notes);
-    } catch {
-      // ignore
-    }
-  }, [notes]);
-
-  const toggleTask = (id) => {
-    setTasks(tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+  const activities = dashboard?.activities || [];
+  const summary = dashboard?.summary || {
+    total_hours: 0,
+    productive_hours: 0,
+    non_productive_hours: 0,
+    time_roi_pct: 0,
+    total_output: 0,
+    overall_output_per_hour: 0
   };
+  const topProductive = dashboard?.top_productive_activities || [];
+  const lowOutput = dashboard?.low_output_activities || [];
+  const weeklyTrend = dashboard?.weekly_trend || [];
+  const aiInsight = dashboard?.ai_insight || '';
 
-  const completedCount = tasks.filter((t) => t.done).length;
-  const progressPct = Math.round((completedCount / tasks.length) * 100);
-  const categoriesCovered = Object.keys(currentPortfolio?.category_breakdown || {}).length;
+  const prodSplitData = [
+    { name: 'Productive Time', hours: summary.productive_hours, fill: '#10B981' },
+    { name: 'Non-Productive Time', hours: summary.non_productive_hours, fill: '#64748B' }
+  ];
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-[#0B1914] to-[#10241D] border border-emerald-900/50">
         <div>
           <span className="text-xs uppercase font-bold tracking-wider text-[#10B981] font-mono">
-            Analyst Workflow Hub
+            Weekly Output &amp; Efficiency
           </span>
           <h2 className="text-xl font-bold text-slate-100 mt-1">Productivity Dashboard</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Track your multi-asset research progress, portfolio review checklist, and study notes.
+            Synced directly with your SQLite Time ROI activities — track hours per activity, task completion, weekly trends, and high/low-output breakdown.
           </p>
         </div>
 
-        <button
-          onClick={() => onAskAI('Give me a 4-step beginner checklist for evaluating a multi-asset portfolio before saving it.', { portfolio: currentPortfolio })}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#7C3AED]/15 hover:bg-[#7C3AED]/25 text-violet-300 border border-[#7C3AED]/40 text-xs font-semibold transition-colors shrink-0"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-          <span>AI Study Coach</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            onClick={() => onNavigatePath('/time-roi')}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#07110D] hover:bg-emerald-950 text-slate-200 border border-emerald-900/60 text-xs font-medium transition-colors"
+          >
+            <Clock className="w-3.5 h-3.5 text-[#10B981]" />
+            <span>Manage Activities</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={() =>
+              onAskAI(
+                `Review my productivity metrics: ${summary.productive_hours}h productive out of ${summary.total_hours}h (${summary.time_roi_pct}% Time ROI), total ${summary.total_output} outputs. ${aiInsight}`,
+                { portfolio: currentPortfolio }
+              )
+            }
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#7C3AED]/15 hover:bg-[#7C3AED]/25 text-violet-300 border border-[#7C3AED]/40 text-xs font-semibold transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+            <span>AI Productivity Coach</span>
+          </button>
+        </div>
       </div>
 
-      {/* KPI Row */}
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-300">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Royal Purple Computed AI Insight Card */}
+      <div
+        data-testid="productivity-ai-insight-card"
+        className="p-5 rounded-2xl bg-[#7C3AED]/15 border border-[#7C3AED]/50 shadow-lg shadow-[#7C3AED]/10 flex items-start gap-3.5"
+      >
+        <div className="w-9 h-9 rounded-xl bg-[#7C3AED] text-white flex items-center justify-center shrink-0 shadow-md shadow-[#7C3AED]/30">
+          <Sparkles className="w-4 h-4" />
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-violet-300 font-mono">
+              AI Weekly Productivity Insight
+            </span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#7C3AED]/30 text-violet-200 border border-[#7C3AED]/40">
+              Computed Live
+            </span>
+          </div>
+          <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+            {loading ? 'Analyzing tracked activity ratios...' : aiInsight}
+          </p>
+        </div>
+      </div>
+
+      {/* Top Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
         <div className="glass-card p-4 rounded-2xl border border-emerald-900/50">
-          <span className="text-[10px] text-slate-400 uppercase block">Workflow Completion</span>
-          <span className="text-2xl font-bold text-[#10B981] mt-1 block">{progressPct}%</span>
-          <span className="text-[11px] font-sans text-slate-400">{completedCount} of {tasks.length} milestones</span>
+          <span className="text-[10px] text-slate-400 uppercase block">Total Hours</span>
+          <span className="text-xl font-bold text-slate-100 mt-1 block">{formatHours(summary.total_hours)}</span>
+          <span className="text-[11px] text-slate-400 mt-0.5 block">{activities.length} activities</span>
         </div>
-        <div className="glass-card p-4 rounded-2xl border border-emerald-900/50">
-          <span className="text-[10px] text-slate-400 uppercase block">Saved Portfolios</span>
-          <span className="text-2xl font-bold text-slate-100 mt-1 block">{(savedSimulations || []).length}</span>
-          <span className="text-[11px] font-sans text-slate-400">Persisted in SQLite</span>
+
+        <div className="glass-card p-4 rounded-2xl border border-[#10B981]/35">
+          <span className="text-[10px] text-slate-400 uppercase block">Productive vs Non-Prod</span>
+          <span className="text-xl font-bold text-[#10B981] mt-1 block">
+            {formatHours(summary.productive_hours)} / {formatHours(summary.non_productive_hours)}
+          </span>
+          <span className="text-[11px] text-slate-400 mt-0.5 block">Time ROI: {summary.time_roi_pct}%</span>
         </div>
+
         <div className="glass-card p-4 rounded-2xl border border-emerald-900/50">
-          <span className="text-[10px] text-slate-400 uppercase block">Active Class Breadth</span>
-          <span className="text-2xl font-bold text-emerald-300 mt-1 block">{categoriesCovered} / 6</span>
-          <span className="text-[11px] font-sans text-slate-400">Asset classes in active mix</span>
+          <span className="text-[10px] text-slate-400 uppercase block">Task Completion</span>
+          <span className="text-xl font-bold text-emerald-300 mt-1 block">
+            {formatNum(summary.total_output)} outputs
+          </span>
+          <span className="text-[11px] text-slate-400 mt-0.5 block">Across productive sessions</span>
         </div>
-        <div className="glass-card p-4 rounded-2xl border border-emerald-900/50">
-          <span className="text-[10px] text-slate-400 uppercase block">Tracked Securities</span>
-          <span className="text-2xl font-bold text-violet-300 mt-1 block">{(assets || []).length}</span>
-          <span className="text-[11px] font-sans text-slate-400">Across 6 asset categories</span>
+
+        <div className="glass-card p-4 rounded-2xl border border-[#7C3AED]/35">
+          <span className="text-[10px] text-slate-400 uppercase block">Avg Output Efficiency</span>
+          <span className="text-xl font-bold text-violet-300 mt-1 block">
+            {summary.overall_output_per_hour} / hr
+          </span>
+          <span className="text-[11px] text-slate-400 mt-0.5 block">Top: {topProductive[0]?.name || '—'}</span>
         </div>
       </div>
 
-      {/* Checklist & Notes */}
+      {/* Charts Row 1: Weekly Productivity Chart + Weekly Trend */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-100">Research &amp; Review Checklist</h3>
-            <span className="text-xs font-mono text-[#10B981]">{progressPct}% Complete</span>
+        <div className="lg:col-span-6 glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-3" data-testid="weekly-productivity-chart">
+          <div className="flex items-center justify-between border-b border-emerald-950 pb-2.5">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[#10B981]" />
+              <h3 className="text-sm font-bold text-slate-100">Weekly Productivity Chart (Mon–Sun)</h3>
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">Hours / Day</span>
           </div>
 
-          <div className="w-full h-2 rounded-full bg-[#07110D] overflow-hidden border border-emerald-950">
-            <div className="h-full bg-[#10B981] transition-all duration-300" style={{ width: `${progressPct}%` }} />
-          </div>
-
-          <div className="space-y-2">
-            {tasks.map((t) => (
-              <div
-                key={t.id}
-                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#07110D]/70 border border-emerald-950 hover:border-[#10B981]/30 transition-colors"
-              >
-                <button
-                  onClick={() => toggleTask(t.id)}
-                  className="flex items-center gap-3 text-left flex-1 min-w-0"
-                >
-                  {t.done ? (
-                    <CheckSquare className="w-4 h-4 text-[#10B981] shrink-0" />
-                  ) : (
-                    <Square className="w-4 h-4 text-slate-500 shrink-0" />
-                  )}
-                  <span className={`text-xs ${t.done ? 'line-through text-slate-500' : 'text-slate-200'}`}>
-                    {t.label}
-                  </span>
-                </button>
-                <button
-                  onClick={() => onNavigatePath && onNavigatePath(t.route)}
-                  className="text-[11px] font-mono text-[#10B981] hover:text-emerald-300 shrink-0"
-                >
-                  Open →
-                </button>
-              </div>
-            ))}
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={weeklyTrend}>
+                <XAxis dataKey="day" stroke="#64748b" fontSize={11} tickLine={false} />
+                <YAxis stroke="#64748b" fontSize={11} tickLine={false} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0B1914', borderColor: '#1B3B2F', borderRadius: '10px' }}
+                />
+                <Bar dataKey="productive_hours" name="Productive (h)" stackId="a" fill="#10B981" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="non_productive_hours" name="Non-Productive (h)" stackId="a" fill="#475569" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="lg:col-span-5 space-y-4">
-          <div className="glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-3">
-            <h3 className="text-sm font-bold text-slate-100">Research Scratchpad (Auto-Saved)</h3>
-            <textarea
-              rows={7}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Write down portfolio observations, volatility targets, or questions for the AI tutor..."
-              className="w-full bg-[#07110D] border border-emerald-900/60 rounded-xl p-3 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-[#10B981]"
-            />
+        <div className="lg:col-span-6 glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-3" data-testid="weekly-trend-chart">
+          <div className="flex items-center justify-between border-b border-emerald-950 pb-2.5">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#10B981]" />
+              <h3 className="text-sm font-bold text-slate-100">Weekly Time ROI Trend (%)</h3>
+            </div>
+            <span className="text-[11px] font-mono text-[#10B981]">Target ≥ 65%</span>
           </div>
 
-          <div className="glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-2.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Quick Launch</h3>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <button onClick={() => onNavigatePath('/simulator')} className="p-2.5 rounded-xl bg-[#07110D] border border-emerald-900/50 hover:border-[#10B981]/50 flex items-center gap-2 text-slate-200">
-                <Sliders className="w-3.5 h-3.5 text-[#10B981]" /> Simulator
-              </button>
-              <button onClick={() => onNavigatePath('/risk')} className="p-2.5 rounded-xl bg-[#07110D] border border-emerald-900/50 hover:border-[#10B981]/50 flex items-center gap-2 text-slate-200">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" /> Risk Check
-              </button>
-              <button onClick={() => onNavigatePath('/time-roi')} className="p-2.5 rounded-xl bg-[#07110D] border border-emerald-900/50 hover:border-[#10B981]/50 flex items-center gap-2 text-slate-200">
-                <Clock className="w-3.5 h-3.5 text-[#10B981]" /> Time ROI
-              </button>
-              <button onClick={() => onNavigatePath('/learning')} className="p-2.5 rounded-xl bg-[#07110D] border border-emerald-900/50 hover:border-[#10B981]/50 flex items-center gap-2 text-slate-200">
-                <BookOpen className="w-3.5 h-3.5 text-[#10B981]" /> Learning
-              </button>
-            </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={weeklyTrend}>
+                <defs>
+                  <linearGradient id="weeklyRoiGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#10B981" stopOpacity={0.0} />
+                  </linearGradient>
+                </defs>
+                <XAxis dataKey="day" stroke="#64748b" fontSize={11} tickLine={false} />
+                <YAxis stroke="#64748b" fontSize={11} tickLine={false} domain={[0, 100]} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0B1914', borderColor: '#1B3B2F', borderRadius: '10px' }}
+                  formatter={(val, name) => [name === 'Time ROI %' ? `${val}%` : val, name]}
+                />
+                <Area type="monotone" dataKey="time_roi_pct" name="Time ROI %" stroke="#10B981" strokeWidth={2.5} fill="url(#weeklyRoiGrad)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* Charts Row 2: Hours per Activity + Productive vs Non-Productive + Task Completion */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-3">
+          <div className="flex items-center justify-between border-b border-emerald-950 pb-2.5">
+            <h3 className="text-sm font-bold text-slate-100">Hours per Activity &amp; Task Completion</h3>
+            <span className="text-[11px] font-mono text-slate-400">Output Achieved</span>
+          </div>
+
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={activities}>
+                <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} />
+                <YAxis stroke="#64748b" fontSize={11} tickLine={false} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0B1914', borderColor: '#1B3B2F', borderRadius: '10px' }}
+                />
+                <Bar dataKey="hours" name="Hours Invested" radius={[6, 6, 0, 0]}>
+                  {activities.map((act) => (
+                    <Cell key={act.id} fill={act.color || '#10B981'} />
+                  ))}
+                </Bar>
+                <Bar dataKey="output_count" name="Measurable Output" fill="#7C3AED" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-4">
+          <div className="flex items-center justify-between border-b border-emerald-950 pb-2.5">
+            <h3 className="text-sm font-bold text-slate-100">Productive vs Non-Productive Time</h3>
+            <span className="text-xs font-mono text-[#10B981]">{summary.time_roi_pct}% Productive</span>
+          </div>
+
+          <div className="h-36 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={prodSplitData} layout="vertical">
+                <XAxis type="number" stroke="#64748b" fontSize={11} tickLine={false} />
+                <YAxis type="category" dataKey="name" stroke="#94a3b8" fontSize={11} width={135} tickLine={false} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0B1914', borderColor: '#1B3B2F', borderRadius: '10px' }}
+                  formatter={(v) => [`${v}h`, 'Hours']}
+                />
+                <Bar dataKey="hours" radius={[0, 6, 6, 0]}>
+                  {prodSplitData.map((entry) => (
+                    <Cell key={entry.name} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-emerald-950">
+            <span className="text-[11px] font-semibold uppercase text-slate-400 block">
+              Task / Topic Completion Share
+            </span>
+            {activities
+              .filter((a) => a.output_count > 0)
+              .map((act) => {
+                const pct = summary.total_output > 0 ? Math.round((act.output_count / summary.total_output) * 100) : 0;
+                return (
+                  <div key={act.id} className="space-y-1">
+                    <div className="flex justify-between text-xs font-mono">
+                      <span className="text-slate-200">{act.name}</span>
+                      <span className="text-[#10B981]">
+                        {formatNum(act.output_count)} {act.output_unit} ({pct}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-[#07110D] rounded-full overflow-hidden">
+                      <div className="h-full bg-[#10B981] rounded-full" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      </div>
+
+      {/* Top Productive vs Low-Output Activities */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-3">
+          <div className="flex items-center gap-2 border-b border-emerald-950 pb-2.5">
+            <Award className="w-4 h-4 text-[#10B981]" />
+            <h3 className="text-sm font-bold text-slate-100">Top Productive Activities</h3>
+          </div>
+
+          <div className="space-y-2.5">
+            {topProductive.length === 0 ? (
+              <p className="text-xs text-slate-400">No productive activities with output &gt; 0 yet.</p>
+            ) : (
+              topProductive.map((act, idx) => (
+                <div
+                  key={act.id}
+                  className="p-3 rounded-xl bg-[#07110D]/80 border border-emerald-950 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-6 h-6 rounded-lg bg-[#10B981]/15 text-[#10B981] font-mono text-xs font-bold flex items-center justify-center">
+                      #{idx + 1}
+                    </span>
+                    <div>
+                      <span className="text-xs font-semibold text-slate-100 block">{act.name}</span>
+                      <span className="text-[11px] text-slate-400 font-mono">
+                        {formatNum(act.hours)}h invested • {formatNum(act.output_count)} {act.output_unit}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <span className="text-xs font-bold text-[#10B981] block">
+                      {act.output_per_hour} {act.output_unit}/hr
+                    </span>
+                    <span className="text-[10px] text-slate-400">{act.time_share_pct}% of time</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="glass-card rounded-2xl p-5 border border-emerald-900/50 space-y-3">
+          <div className="flex items-center gap-2 border-b border-emerald-950 pb-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-bold text-slate-100">Low-Output Activities</h3>
+          </div>
+
+          <div className="space-y-2.5">
+            {lowOutput.length === 0 ? (
+              <div className="p-3 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-xs text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>All activities are meeting or exceeding average output efficiency.</span>
+              </div>
+            ) : (
+              lowOutput.map((act) => (
+                <div
+                  key={act.id}
+                  className="p-3 rounded-xl bg-[#07110D]/80 border border-emerald-950 flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <span className="text-xs font-semibold text-slate-100 block">{act.name}</span>
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      {formatNum(act.hours)}h ({act.time_share_pct}% share) • {formatNum(act.output_count)} {act.output_unit}
+                    </span>
+                  </div>
+                  <span
+                    className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg border ${
+                      act.output_count <= 0
+                        ? 'bg-slate-800 text-slate-300 border-slate-700'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    }`}
+                  >
+                    {act.output_per_hour} {act.output_unit}/hr
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>

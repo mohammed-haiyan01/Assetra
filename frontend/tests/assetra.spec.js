@@ -21,23 +21,20 @@ async function acceptAdvisoryConsent(page) {
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-advisory-consent.png'), fullPage: true });
   await page.getByTestId('consent-accept-btn').click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole('heading', { name: 'Executive Financial Dashboard' })).toBeVisible();
+  await expect(page.locator('header h1')).toHaveText('Executive Financial Dashboard');
 }
 
-test.describe('Assetra Full Multi-Asset & UI E2E Suite', () => {
+test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite', () => {
   test('1. Advisory Consent gate, Dark Green/Emerald/Royal Purple theme & Login flow', async ({ page }) => {
     await acceptAdvisoryConsent(page);
 
-    // Check dark green #07110D body background (rgb(7, 17, 13))
     const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(bodyBg).toBe('rgb(7, 17, 13)');
 
-    // Verify finance emerald & royal purple AI controls exist
     await expect(page.getByRole('button', { name: 'Open Simulator' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Ask AI/i })).toBeVisible();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-dashboard-theme.png'), fullPage: false });
 
-    // Login flow via header Sign In button
     await page.getByRole('button', { name: /Sign In/i }).click();
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.locator('header h1')).toHaveText('Learner Profile Sign-In');
@@ -57,14 +54,12 @@ test.describe('Assetra Full Multi-Asset & UI E2E Suite', () => {
     const desktopSidebar = page.getByTestId('desktop-sidebar');
     await expect(desktopSidebar).toBeVisible();
 
-    // Collapse & tooltip check
     await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     await expect(desktopSidebar.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
     await desktopSidebar.locator('nav a[aria-label="Time ROI"]').hover();
     await expect(desktopSidebar.locator('[role="tooltip"]', { hasText: 'Time ROI' })).toBeVisible();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-sidebar-collapsed-tooltip.png'), fullPage: false });
 
-    // Expand again
     await desktopSidebar.getByRole('button', { name: 'Expand sidebar' }).click();
     await expect(desktopSidebar.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
 
@@ -74,8 +69,8 @@ test.describe('Assetra Full Multi-Asset & UI E2E Suite', () => {
       { label: 'Portfolio Simulator', url: /\/simulator$/, heading: 'Unified Portfolio Simulator' },
       { label: 'Risk Analysis', url: /\/risk$/, heading: 'Quantitative Risk Analysis' },
       { label: 'Scenario Comparison', url: /\/scenarios$/, heading: 'What-If Scenario Comparison' },
-      { label: 'Time ROI', url: /\/time-roi$/, heading: 'Time ROI & Compounding', shot: '05-time-roi.png' },
-      { label: 'Productivity', url: /\/productivity$/, heading: 'Productivity Dashboard', shot: '06-productivity.png' },
+      { label: 'Time ROI', url: /\/time-roi$/, heading: 'Time ROI & Compounding' },
+      { label: 'Productivity', url: /\/productivity$/, heading: 'Productivity Dashboard' },
       { label: 'AI Assistant', url: /\/assistant$/, heading: 'AI Financial Assistant & Tutor', shot: '07-ai-assistant.png' },
       { label: 'Financial Learning', url: /\/learning$/, heading: 'Financial Learning Center' },
       { label: 'Settings', url: /\/settings$/, heading: 'Platform Settings & Preferences' },
@@ -86,7 +81,7 @@ test.describe('Assetra Full Multi-Asset & UI E2E Suite', () => {
       await expect(page).toHaveURL(item.url);
       await expect(page.locator('header h1')).toHaveText(item.heading);
       if (item.shot) {
-        await page.waitForTimeout(700);
+        await page.waitForTimeout(500);
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, item.shot), fullPage: false });
       }
     }
@@ -137,41 +132,43 @@ test.describe('Assetra Full Multi-Asset & UI E2E Suite', () => {
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '09-explore-all-classes.png'), fullPage: false });
   });
 
-  test('4. Portfolio Simulator save, load, ₹ direct-amount mode & USD base currency', async ({ page }) => {
+  test('4. Portfolio Simulator: ₹ direct-amount mode ALL THE WAY through Simulate & Save, reload & USD toggle', async ({ page }) => {
     await acceptAdvisoryConsent(page);
     await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Portfolio Simulator', exact: true }).click();
     await expect(page).toHaveURL(/\/simulator$/);
 
-    // Switch Base Currency to USD, then test direct amount mode, then switch to INR and save
+    // Check USD base currency toggle updates direct-amount label cleanly
     const currencySelect = page.locator('select').filter({ hasText: 'INR (₹)' }).first();
     await currencySelect.selectOption('USD');
     await expect(page.getByRole('button', { name: '$ Amount' })).toBeVisible();
 
+    // Switch back to INR and select ₹ Amount direct-amount mode
     await currencySelect.selectOption('INR');
     await page.getByRole('button', { name: '₹ Amount' }).click();
     await expect(page.getByText('Total Capital:')).toBeVisible();
 
-    // Switch back to % Weight for exact 100% weight check and save
-    await page.getByRole('button', { name: '% Weight' }).click();
+    // Modify direct ₹ amount on first asset row & verify Simulate & Save works directly in ₹ Amount mode
+    const firstAmountInput = page.locator('input[type="number"][step="500"]').first();
+    await firstAmountInput.fill('5000');
 
-    const uniqueName = `E2E Multi-Asset ${Date.now()}`;
+    const uniqueName = `Direct INR E2E ${Date.now()}`;
     const nameInput = page.locator('label:has-text("Portfolio Name") + input');
     await nameInput.fill(uniqueName);
 
     await page.getByRole('button', { name: /Simulate & Save/i }).click();
     await expect(page.getByText(new RegExp(`Saved '${uniqueName}'`))).toBeVisible();
 
-    // Verify saved portfolio appears in Saved Multi-Asset Portfolios & persists across reload
-    await expect(page.getByRole('button', { name: new RegExp(uniqueName) })).toBeVisible();
+    // Reload page and confirm SQLite persistence + loading
     await page.reload();
     await expect(page).toHaveURL(/\/simulator$/);
-
     const savedBtn = page.getByRole('button', { name: new RegExp(uniqueName) });
     await expect(savedBtn).toBeVisible();
     await savedBtn.click();
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '10-portfolio-save-load.png'), fullPage: false });
 
-    // Clean up temporary E2E portfolio so user DB remains clean
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '10-direct-inr-simulate-save.png'), fullPage: false });
+
+    // Cleanup temporary E2E portfolio
     const savedCard = savedBtn.locator('..');
     const deleteBtn = savedCard.getByRole('button', { name: 'Delete saved portfolio' });
     if (await deleteBtn.isVisible()) {
@@ -180,11 +177,106 @@ test.describe('Assetra Full Multi-Asset & UI E2E Suite', () => {
     }
   });
 
-  test('5. Phone drawer (<768px) hamburger open, screenshot & mobile navigation', async ({ page }) => {
+  test('5. Time ROI page: cards, 5-row activity table, donut, formula, disclaimer, SQLite add/edit/delete & extra SIP tab', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Time ROI', exact: true }).click();
+    await expect(page).toHaveURL(/\/time-roi$/);
+
+    // Ensure clean defaults first
+    await page.getByRole('button', { name: 'Reset Defaults' }).click();
+
+    // Verify KPI Cards: 36 h, 24 h, 66.7%
+    await expect(page.getByTestId('card-total-time')).toHaveText('36 h');
+    await expect(page.getByTestId('card-productive-time')).toHaveText('24 h');
+    await expect(page.getByTestId('card-time-roi-pct')).toHaveText('66.7%');
+
+    // Verify all 5 seed rows & output/hour values
+    await expect(page.getByTestId('activity-row-Coding')).toContainText('10h');
+    await expect(page.getByTestId('activity-row-Coding')).toContainText('0.8 tasks/hr');
+    await expect(page.getByTestId('activity-row-Learning')).toContainText('0.67 topics/hr');
+    await expect(page.getByTestId('activity-row-Meetings')).toContainText('0.25 tasks/hr');
+    await expect(page.getByTestId('activity-row-Social Media')).toContainText('7h');
+    await expect(page.getByTestId('activity-row-Entertainment')).toContainText('5h');
+
+    // Verify Donut, Formula box, Coding example, and exact Disclaimer
+    await expect(page.getByTestId('time-allocation-donut')).toBeVisible();
+    await expect(page.getByText('Time ROI = Measurable Output ÷ Time Invested')).toBeVisible();
+    await expect(page.getByText(/8 tasks ÷ 10 hours/)).toBeVisible();
+    await expect(page.getByTestId('time-roi-disclaimer')).toHaveText(
+      'Time ROI is a simplified productivity metric and does not represent financial return.'
+    );
+
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '05-time-roi.png'), fullPage: true });
+
+    // Add Activity (4h, 4 papers) -> 40 h total, 28 h productive, 70% ROI
+    await page.getByTestId('add-activity-name').fill('Research');
+    await page.getByTestId('add-activity-hours').fill('4');
+    await page.getByTestId('add-activity-output').fill('4');
+    await page.getByTestId('add-activity-unit').fill('papers');
+    await page.getByTestId('add-activity-submit').click();
+
+    await expect(page.getByTestId('activity-row-Research')).toBeVisible();
+    await expect(page.getByTestId('card-total-time')).toHaveText('40 h');
+    await expect(page.getByTestId('card-productive-time')).toHaveText('28 h');
+    await expect(page.getByTestId('card-time-roi-pct')).toHaveText('70%');
+
+    // Reload to confirm SQLite persistence
+    await page.reload();
+    await expect(page.getByTestId('activity-row-Research')).toBeVisible();
+    await expect(page.getByTestId('card-total-time')).toHaveText('40 h');
+
+    // Edit Research -> 8h, 0 output -> 44 h total, 24 h productive, 54.5% ROI
+    await page.getByRole('button', { name: 'Edit Research' }).click();
+    await page.getByTestId('edit-activity-hours').fill('8');
+    await page.getByTestId('edit-activity-output').fill('0');
+    await page.getByTestId('save-edit-activity').click();
+
+    await expect(page.getByTestId('card-total-time')).toHaveText('44 h');
+    await expect(page.getByTestId('card-productive-time')).toHaveText('24 h');
+    await expect(page.getByTestId('card-time-roi-pct')).toHaveText('54.5%');
+
+    // Delete Research -> back to 36 h, 24 h, 66.7%
+    await page.getByRole('button', { name: 'Delete Research' }).click();
+    await expect(page.getByTestId('activity-row-Research')).toBeHidden();
+    await expect(page.getByTestId('card-total-time')).toHaveText('36 h');
+    await expect(page.getByTestId('card-productive-time')).toHaveText('24 h');
+    await expect(page.getByTestId('card-time-roi-pct')).toHaveText('66.7%');
+
+    // Confirm SIP / Compounding extra tab still works
+    await page.getByRole('button', { name: 'SIP / Compounding' }).click();
+    await expect(page.getByText('Compounding Horizon Parameters')).toBeVisible();
+  });
+
+  test('6. Productivity page: shared Time ROI data, charts, top/low output & purple AI insight card', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Productivity', exact: true }).click();
+    await expect(page).toHaveURL(/\/productivity$/);
+
+    const insightCard = page.getByTestId('productivity-ai-insight-card');
+    await expect(insightCard).toBeVisible();
+    await expect(insightCard).toContainText('Coding');
+    await expect(insightCard).toContainText('Meetings');
+    await expect(insightCard).toContainText('22%');
+
+    // Verify royal purple styling on AI insight card border/icon
+    const insightBg = await insightCard.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(insightBg).toContain('124, 58, 237');
+
+    await expect(page.getByTestId('weekly-productivity-chart')).toBeVisible();
+    await expect(page.getByTestId('weekly-trend-chart')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Top Productive Activities' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Low-Output Activities' })).toBeVisible();
+    await expect(page.getByText('24 h / 12 h')).toBeVisible();
+
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '06-productivity.png'), fullPage: true });
+  });
+
+  test('7. Phone drawer (<768px) hamburger open, screenshot & mobile navigation', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await acceptAdvisoryConsent(page);
 
-    // Desktop sidebar is hidden on phone screens
     await expect(page.getByTestId('desktop-sidebar')).toBeHidden();
 
     const hamburger = page.getByRole('button', { name: 'Open navigation menu' });

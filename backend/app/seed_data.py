@@ -665,3 +665,24 @@ def ensure_default_portfolio(db: Session):
             )
         )
     db.commit()
+
+
+def ensure_default_time_activities(db: Session):
+    from .models import TimeActivity
+    from .services.time_roi_engine import SEED_TIME_ACTIVITIES
+
+    if db.query(TimeActivity).count() > 0:
+        return
+
+    for item in SEED_TIME_ACTIVITIES:
+        db.add(
+            TimeActivity(
+                name=item["name"],
+                hours=item["hours"],
+                output_count=item["output_count"],
+                output_unit=item["output_unit"],
+                is_productive=bool(item["output_count"] > 0),
+                color=item["color"],
+            )
+        )
+    db.commit()

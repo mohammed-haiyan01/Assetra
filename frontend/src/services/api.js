@@ -124,5 +124,50 @@ export const api = {
     });
     if (!res.ok) throw new Error('AI assistant response error');
     return res.json();
+  },
+
+  // Time ROI & Productivity Activities
+  async getTimeROI() {
+    const res = await fetch(`${API_BASE}/time-roi`);
+    if (!res.ok) throw new Error('Failed to load Time ROI data');
+    return res.json();
+  },
+
+  async createTimeActivity(data) {
+    const res = await fetch(`${API_BASE}/time-roi/activities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to add activity' }));
+      throw new Error(err.detail || 'Failed to add activity');
+    }
+    return res.json();
+  },
+
+  async updateTimeActivity(id, data) {
+    const res = await fetch(`${API_BASE}/time-roi/activities/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to update activity' }));
+      throw new Error(err.detail || 'Failed to update activity');
+    }
+    return res.json();
+  },
+
+  async deleteTimeActivity(id) {
+    const res = await fetch(`${API_BASE}/time-roi/activities/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete activity');
+    return res.json();
+  },
+
+  async resetTimeActivities() {
+    const res = await fetch(`${API_BASE}/time-roi/reset`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to reset activities');
+    return res.json();
   }
 };

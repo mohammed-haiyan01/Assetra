@@ -95,3 +95,16 @@ class SavedScenarioComparison(Base):
     portfolio_b_data = Column(Text, nullable=False)
     comparison_summary = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class TimeActivity(Base):
+    __tablename__ = "time_activities"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(80), nullable=False)
+    hours = Column(Float, nullable=False)
+    output_count = Column(Float, nullable=False, default=0.0)
+    output_unit = Column(String(30), nullable=False, default="tasks")
+    is_productive = Column(Boolean, nullable=True)
+    color = Column(String(20), default="#10B981")
+    created_at = Column(DateTime, default=datetime.utcnow)

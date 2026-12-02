@@ -5,8 +5,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.requests import Request
 from .database import engine, Base, SessionLocal
-from .seed_data import ensure_schema_upgraded, seed_database_if_empty, ensure_default_portfolio
-from .routers import assets, market, risk, simulations, scenarios, assistant
+from .seed_data import (
+    ensure_schema_upgraded,
+    seed_database_if_empty,
+    ensure_default_portfolio,
+    ensure_default_time_activities,
+)
+from .routers import assets, market, risk, simulations, scenarios, assistant, time_roi
 
 # Upgrade schema cleanly if needed, then create tables
 ensure_schema_upgraded(engine)
@@ -34,6 +39,7 @@ app.include_router(risk.router)
 app.include_router(simulations.router)
 app.include_router(scenarios.router)
 app.include_router(assistant.router)
+app.include_router(time_roi.router)
 
 
 @app.on_event("startup")
@@ -42,6 +48,7 @@ def on_startup():
     try:
         seed_database_if_empty(db)
         ensure_default_portfolio(db)
+        ensure_default_time_activities(db)
     finally:
         db.close()
 
