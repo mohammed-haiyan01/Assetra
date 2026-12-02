@@ -6,6 +6,7 @@ class HistoricalPricePoint(BaseModel):
     date: str
     close_price: float
     daily_return: float = 0.0
+    data_source: str = "synthetic"
 
 class AssetBase(BaseModel):
     symbol: str
@@ -17,6 +18,7 @@ class AssetBase(BaseModel):
     price_in_inr: float = 0.0
     price_label: str = "Market Price"
     unit_label: str = "Shares"
+    allow_fractional: bool = True
     market_calendar: str = "NSE/BSE (252d)"
     trading_days_per_year: int = 252
     risk_level: str
@@ -29,7 +31,9 @@ class AssetBase(BaseModel):
     market_cap_or_aum: Optional[str] = None
     expense_or_pe: Optional[str] = None
     asset_metadata: Dict[str, Any] = {}
-    data_source_label: str = "Synthetic / Demo Educational Dataset"
+    data_source: str = "synthetic"
+    source_provider: str = "Synthetic GBM"
+    data_source_label: str = "Demo data (Synthetic Educational Dataset)"
     is_simulated: bool = True
 
 class AssetResponse(AssetBase):
@@ -63,11 +67,14 @@ class PortfolioItemDetail(BaseModel):
     fx_rate_to_inr: float
     price_in_base: float
     unit_label: str
+    allow_fractional: bool = True
     price_label: str
     units: float
+    cash_residual: float = 0.0
     simulated_current_value: float = 0.0
     profit_loss_amount: float = 0.0
     profit_loss_pct: float = 0.0
+    data_source: str = "synthetic"
     risk_level: str
 
 class BacktestPoint(BaseModel):
@@ -98,6 +105,7 @@ class PortfolioSimulationResponse(BaseModel):
     allocations: List[PortfolioItemDetail]
     category_breakdown: Dict[str, float]
     backtest_series: List[BacktestPoint]
+    has_synthetic_data: bool = True
     ai_interpretation: Optional[str] = None
     created_at: Optional[datetime] = None
 
@@ -114,6 +122,7 @@ class AssetContribution(BaseModel):
     risk_contribution_pct: float
     volatility_individual: float
     cagr_individual: float
+    data_source: str = "synthetic"
 
 class CorrelationMatrixResponse(BaseModel):
     symbols: List[str]
@@ -126,6 +135,7 @@ class PortfolioRiskAnalysisResponse(BaseModel):
     var_95_amount: float
     asset_contributions: List[AssetContribution]
     correlation_matrix: CorrelationMatrixResponse
+    has_synthetic_data: bool = True
     risk_explanation: str
 
 class ScenarioCompareRequest(BaseModel):

@@ -1,7 +1,9 @@
+import math
 import numpy as np
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 
 RISK_FREE_RATE_DEFAULT = 0.065  # 6.5% standard sovereign benchmark rate
+
 
 def compute_asset_metrics(
     prices_list: List[float],
@@ -57,6 +59,25 @@ def compute_asset_metrics(
     }
 
 
+def compute_units_and_residual(
+    allocated_amount: float,
+    price_in_base: float,
+    allow_fractional: bool = True
+) -> Dict[str, float]:
+    """
+    Computes exact units held and residual uninvested cash.
+    Whole units (floor) are enforced for equities/ETFs when allow_fractional=False
+    and allocated_amount >= price_in_base.
+    """
+    price = max(float(price_in_base), 1e-8)
+    amt = max(float(allocated_amount), 0.0)
+    if not allow_fractional and amt >= price:
+        units = float(math.floor(amt / price))
+        cash_residual = max(0.0, amt - (units * price))
+        return {"units": units, "cash_residual": round(cash_residual, 2)}
+    return {"units": amt / price, "cash_residual": 0.0}
+
+
 def compute_portfolio_simulation(
     dates: List[str],
     symbols: List[str],
@@ -64,20 +85,18 @@ def compute_portfolio_simulation(
     weights_dict: Dict[str, float],
     initial_amount: float = 10000.0,
     risk_free_rate: float = RISK_FREE_RATE_DEFAULT,
-    annualization_days: int = 252
+    annualization_days: int = 252,
+    allow_fractional_map: Optional[Dict[str, bool]] = None
 ) -> Dict[str, Any]:
     """
     Unified Multi-Asset Portfolio Engine.
-    Given synchronized prices in base currency (T x K), computes:
-    - Buy-and-hold portfolio backtest curve & exact per-asset P&L
-    - Portfolio CAGR, Annualized Volatility (Covariance), Sharpe Ratio, Max Drawdown, VaR 95%
-    - Herfindahl Concentration Index (HHI) & Diversification Score
-    - Pearson Correlation Matrix & Marginal Risk Contributions
+    Computes buy-and-hold backtest curve, unit quantities (whole vs fractional),
+    per-asset & portfolio P&L, covariance volatility, Sharpe ratio, MDD, VaR 95%,
+    HHI concentration, diversification score, and Pearson correlation matrix.
     """
     if len(symbols) == 0 or prices_matrix.shape[0] < 2:
         raise ValueError("Insufficient overlapping historical data points for selected assets.")
 
-    # Calculate weights vector
     raw_weights = np.array([weights_dict.get(s, 0.0) for s in symbols], dtype=float)
     total_w = np.sum(raw_weights)
     if total_w <= 0:
@@ -85,25 +104,30 @@ def compute_portfolio_simulation(
     else:
         weights = raw_weights / total_w
 
-    # Daily returns matrix: (T-1) x K
     daily_returns_mat = (prices_matrix[1:] - prices_matrix[:-1]) / np.maximum(prices_matrix[:-1], 1e-8)
 
-    # Buy-and-hold unit allocation at t=0 so per-asset values sum exactly to portfolio total value
     allocated_amounts = initial_amount * weights
     start_prices = np.maximum(prices_matrix[0], 1e-8)
     end_prices = np.maximum(prices_matrix[-1], 1e-8)
-    hist_units = allocated_amounts / start_prices
 
-    # Portfolio daily values: T
-    portfolio_values = np.sum(prices_matrix * hist_units, axis=1)
+    hist_units = np.zeros(len(symbols), dtype=float)
+    cash_residuals = np.zeros(len(symbols), dtype=float)
+    for i, sym in enumerate(symbols):
+        allow_frac = True if allow_fractional_map is None else allow_fractional_map.get(sym, True)
+        ur = compute_units_and_residual(allocated_amounts[i], start_prices[i], allow_fractional=allow_frac)
+        hist_units[i] = ur["units"]
+        cash_residuals[i] = ur["cash_residual"]
+
+    # Portfolio daily values: T (invested units * daily prices + uninvested cash residuals)
+    portfolio_values = np.sum(prices_matrix * hist_units, axis=1) + np.sum(cash_residuals)
     portfolio_daily_returns = np.diff(portfolio_values) / np.maximum(portfolio_values[:-1], 1e-8)
 
-    # Benchmark: equal-weighted basket buy-and-hold simulation
+    # Benchmark: equal-weighted basket simulation
     equal_weights = np.ones(len(symbols)) / len(symbols)
     bench_units = (initial_amount * equal_weights) / start_prices
     bench_values = np.sum(prices_matrix * bench_units, axis=1)
 
-    # Sample points for chart performance (~75 points)
+    # Sample up to ~75 points for charts
     backtest_series = []
     step = max(1, len(dates) // 75)
     for i in range(0, len(dates), step):
@@ -131,7 +155,7 @@ def compute_portfolio_simulation(
     cov_matrix = np.cov(daily_returns_mat, rowvar=False) * float(annualization_days)
     if cov_matrix.ndim == 0:
         cov_matrix = np.array([[float(cov_matrix)]])
-    
+
     port_variance = float(np.dot(weights.T, np.dot(cov_matrix, weights)))
     ann_volatility = np.sqrt(max(port_variance, 1e-8)) * 100.0
 
@@ -178,7 +202,6 @@ def compute_portfolio_simulation(
     corr_matrix = np.corrcoef(daily_returns_mat, rowvar=False)
     if corr_matrix.ndim == 0:
         corr_matrix = np.array([[1.0]])
-    # Replace any NaN with 0.0
     corr_matrix = np.nan_to_num(corr_matrix, nan=0.0)
     corr_matrix_list = np.round(corr_matrix, 2).tolist()
 
@@ -191,18 +214,19 @@ def compute_portfolio_simulation(
     for i, sym in enumerate(symbols):
         sym_prices = prices_matrix[:, i]
         indiv_metrics = compute_asset_metrics(list(sym_prices), risk_free_rate, annualization_days)
-        
+
         alloc_i = float(allocated_amounts[i])
-        sim_val_i = float(hist_units[i] * end_prices[i])
+        sim_val_i = float(hist_units[i] * end_prices[i] + cash_residuals[i])
         pnl_amt_i = sim_val_i - alloc_i
         pnl_pct_i = (pnl_amt_i / max(alloc_i, 1e-8)) * 100.0
-        
+
         per_asset_pnl[sym] = {
             "allocated_amount": round(alloc_i, 2),
             "simulated_current_value": round(sim_val_i, 2),
             "profit_loss_amount": round(pnl_amt_i, 2),
             "profit_loss_pct": round(pnl_pct_i, 2),
-            "historical_units": round(float(hist_units[i]), 6)
+            "historical_units": round(float(hist_units[i]), 6),
+            "cash_residual": round(float(cash_residuals[i]), 2),
         }
 
         asset_contributions.append({

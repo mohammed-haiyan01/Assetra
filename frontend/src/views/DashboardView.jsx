@@ -23,6 +23,7 @@ import {
 } from 'recharts';
 import MetricCard from '../components/MetricCard';
 import RiskBadge from '../components/RiskBadge';
+import DataSourceBadge from '../components/DataSourceBadge';
 import { CATEGORY_COLORS, formatMoney, formatNativeAssetPrice, currencySymbol } from '../utils/formatters';
 
 export default function DashboardView({
@@ -70,9 +71,7 @@ export default function DashboardView({
               Unified Multi-Asset Portfolio
             </span>
             <RiskBadge level={metrics.risk_category} />
-            <span className="text-[10px] font-mono bg-amber-500/10 text-amber-300 border border-amber-500/25 px-2 py-0.5 rounded-full">
-              Synthetic Demo Data
-            </span>
+            <DataSourceBadge dataSource={portfolio?.has_synthetic_data ? 'synthetic' : 'real'} />
           </div>
           <h2 className="text-xl font-bold text-slate-100 mt-1">
             {portfolio?.name || 'Global 6-Asset Balanced Portfolio'}

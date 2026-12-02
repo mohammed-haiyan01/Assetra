@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Settings as SettingsIcon,
   Sliders,
@@ -6,8 +6,10 @@ import {
   ShieldCheck,
   PanelLeft,
   CheckCircle2,
-  RefreshCw
+  RefreshCw,
+  Radio
 } from 'lucide-react';
+import { api } from '../services/api';
 
 export default function SettingsView({
   settings,
@@ -16,7 +18,26 @@ export default function SettingsView({
   savedSimulations,
   onRefreshData
 }) {
+  const [refreshingLive, setRefreshingLive] = useState(false);
+  const [refreshMsg, setRefreshMsg] = useState('');
+
   const categoriesCount = new Set((assets || []).map((a) => a.category)).size;
+  const realCount = (assets || []).filter((a) => a.data_source === 'real').length;
+  const syntheticCount = (assets || []).length - realCount;
+
+  const handleRefreshLive = async () => {
+    setRefreshingLive(true);
+    setRefreshMsg('');
+    try {
+      const res = await api.refreshMarketData();
+      setRefreshMsg(`Market sync complete: ${res.real_count} live series, ${res.synthetic_count} synthetic demo series.`);
+      if (onRefreshData) await onRefreshData();
+    } catch (err) {
+      setRefreshMsg(`Refresh error: ${err.message}`);
+    } finally {
+      setRefreshingLive(false);
+    }
+  };
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
@@ -27,7 +48,7 @@ export default function SettingsView({
         </div>
         <h2 className="text-2xl font-bold text-slate-100 mt-1">Assetra Settings &amp; Preferences</h2>
         <p className="text-xs text-slate-400 mt-1">
-          Configure simulation currency defaults, layout behavior, and inspect synthetic dataset transparency.
+          Configure simulation currency defaults, layout behavior, and live market data synchronization.
         </p>
       </div>
 
@@ -39,12 +60,11 @@ export default function SettingsView({
         </div>
 
         <div className="space-y-4">
-          {/* Default Currency */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
             <div>
               <span className="text-xs font-semibold text-slate-200 block">Default Simulator Base Currency</span>
               <span className="text-[11px] text-slate-400">
-                Used when creating new multi-asset portfolios (USD/INR FX benchmark: 84.20)
+                USD assets convert automatically to INR using historical USD/INR rates
               </span>
             </div>
             <select
@@ -57,7 +77,6 @@ export default function SettingsView({
             </select>
           </div>
 
-          {/* Sidebar Collapse Toggle */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
             <div className="flex items-start gap-2.5">
               <PanelLeft className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
@@ -80,14 +99,13 @@ export default function SettingsView({
             </button>
           </div>
 
-          {/* Top Educational Banner Toggle */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
             <div className="flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-sky-400 mt-0.5 shrink-0" />
               <div>
                 <span className="text-xs font-semibold text-slate-200 block">Show Top Educational Disclaimer Strip</span>
                 <span className="text-[11px] text-slate-400">
-                  Displays reminder that Assetra uses synthetic data and executes no real trades
+                  Displays reminder that Assetra is educational only and executes no real trades
                 </span>
               </div>
             </div>
@@ -105,21 +123,37 @@ export default function SettingsView({
         </div>
       </div>
 
-      {/* Data Transparency & Diagnostics */}
+      {/* Data Transparency & Live Sync */}
       <div className="glass-card rounded-2xl p-6 border border-slate-800 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-amber-400" />
-            <h3 className="text-sm font-bold text-slate-100">Dataset &amp; Backend Diagnostics</h3>
+            <h3 className="text-sm font-bold text-slate-100">Dataset &amp; Live Market Data Diagnostics</h3>
           </div>
-          <button
-            onClick={onRefreshData}
-            className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 font-medium"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Sync Backend</span>
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleRefreshLive}
+              disabled={refreshingLive}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-medium disabled:opacity-50"
+            >
+              <Radio className="w-3.5 h-3.5" />
+              <span>{refreshingLive ? 'Fetching Live Feeds...' : 'Sync Live Market Data'}</span>
+            </button>
+            <button
+              onClick={onRefreshData}
+              className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 font-medium"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reload</span>
+            </button>
+          </div>
         </div>
+
+        {refreshMsg && (
+          <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/30 text-xs text-emerald-300">
+            {refreshMsg}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
@@ -127,23 +161,23 @@ export default function SettingsView({
             <span className="text-lg font-bold text-emerald-400">{categoriesCount}</span>
           </div>
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
-            <span className="text-[10px] text-slate-500 uppercase block">Tracked Assets</span>
-            <span className="text-lg font-bold text-slate-100">{(assets || []).length}</span>
+            <span className="text-[10px] text-slate-500 uppercase block">Live Series</span>
+            <span className="text-lg font-bold text-cyan-400">{realCount}</span>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
+            <span className="text-[10px] text-slate-500 uppercase block">Demo Series</span>
+            <span className="text-lg font-bold text-amber-400">{syntheticCount}</span>
           </div>
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
             <span className="text-[10px] text-slate-500 uppercase block">Saved Portfolios</span>
-            <span className="text-lg font-bold text-cyan-400">{(savedSimulations || []).length}</span>
-          </div>
-          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
-            <span className="text-[10px] text-slate-500 uppercase block">Risk-Free Rate</span>
-            <span className="text-lg font-bold text-amber-400">6.50%</span>
+            <span className="text-lg font-bold text-slate-100">{(savedSimulations || []).length}</span>
           </div>
         </div>
 
         <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 text-xs text-slate-300 flex items-start gap-2.5">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
           <p className="leading-relaxed">
-            <strong>Data Labeling Policy:</strong> Every asset across Indian Stocks, US Stocks, Gold, Mutual Funds, Forex, and Cryptocurrencies is transparently tagged as a <em>Synthetic / Demo Educational Dataset</em>. Numerical calculations are performed deterministically in Python/NumPy.
+            <strong>Data Labeling Policy:</strong> Assetra tries live sources first (<code>yfinance</code> for Indian/US stocks, Gold, Forex, Crypto; <code>mfapi.in</code> for AMFI Mutual Fund NAVs; <code>CoinGecko</code> fallback). Any series whose live source is unavailable automatically falls back and is tagged <code>data_source = &quot;synthetic&quot;</code> with a visible <strong>Demo data</strong> badge.
           </p>
         </div>
       </div>

@@ -13,6 +13,15 @@ import {
   Cpu
 } from 'lucide-react';
 import { CATEGORY_COLORS } from '../utils/formatters';
+import AboutView from './AboutView';
+
+const TUTOR_CHIPS = [
+  'What is portfolio diversification?',
+  'Explain volatility in simple terms.',
+  'How does adding gold reduce overall portfolio volatility?',
+  'What are the risks of investing heavily in cryptocurrency?',
+  'Why is Sharpe Ratio better than raw return alone?'
+];
 
 const ASSET_GUIDES = [
   {
@@ -251,17 +260,27 @@ export default function LearningView({ onAskAI, onNavigate }) {
         </div>
       </div>
 
-      {/* Educational & Synthetic Data Disclaimer */}
-      <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-2">
-        <div className="flex items-center gap-2 font-bold text-sm text-amber-300">
-          <ShieldAlert className="w-4 h-4 text-amber-400" />
-          <span>Educational Platform &amp; Synthetic Data Policy</span>
+      {/* Educational & Synthetic Data Disclaimer + Reused About Assetra Content */}
+      <div className="glass-card rounded-2xl p-6 border border-slate-800 space-y-3">
+        <div className="flex items-center gap-2">
+          <Sparkles className="w-4 h-4 text-cyan-400" />
+          <h3 className="text-sm font-bold text-slate-100">Quick AI Financial Tutor Topics</h3>
         </div>
-        <p className="text-amber-200/90 leading-relaxed">
-          Assetra handles zero real funds, executes no live brokerage trades, and does not provide licensed investment advice.
-          All historical prices, NAVs, and exchange rates are clearly labeled <strong>Synthetic / Demo Educational Datasets</strong> generated via reproducible Geometric Brownian Motion calibrated to realistic asset class risk profiles.
-        </p>
+        <div className="flex flex-wrap gap-2">
+          {TUTOR_CHIPS.map((chip) => (
+            <button
+              key={chip}
+              onClick={() => onAskAI(chip)}
+              className="text-xs px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 transition-colors"
+            >
+              {chip}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {/* Reused About Assetra Educational Framework, Methodology & Disclaimers */}
+      <AboutView />
     </div>
   );
 }

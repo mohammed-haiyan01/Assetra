@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import EducationalBanner from './components/EducationalBanner';
@@ -12,8 +13,27 @@ import LearningView from './views/LearningView';
 import SettingsView from './views/SettingsView';
 import { api } from './services/api';
 
+const ROUTE_TO_TAB = {
+  '/dashboard': 'dashboard',
+  '/assets': 'assets',
+  '/simulator': 'simulator',
+  '/risk': 'risk',
+  '/scenarios': 'scenarios',
+  '/assistant': 'assistant',
+  '/learning': 'learning',
+  '/settings': 'settings'
+};
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const activeTab = ROUTE_TO_TAB[location.pathname] || 'dashboard';
+
+  const navigateToSection = (tabId) => {
+    const targetPath = Object.keys(ROUTE_TO_TAB).find((k) => ROUTE_TO_TAB[k] === tabId) || '/dashboard';
+    navigate(targetPath);
+  };
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem('assetra_sidebar_collapsed') === 'true';
@@ -79,12 +99,12 @@ export default function App() {
 
   const handleAskAIWithContext = (prompt) => {
     setInitialAIPrompt(prompt);
-    setActiveTab('assistant');
+    navigate('/assistant');
   };
 
   const handleAddToSimulation = (symbol) => {
     setPendingAssetToAdd(symbol);
-    setActiveTab('simulator');
+    navigate('/simulator');
   };
 
   const handlePortfolioSaved = (newPortfolio) => {
@@ -112,33 +132,32 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-navy-950 font-sans antialiased text-slate-100">
-      {/* Collapsible Sticky Desktop + Mobile Slide-Out Sidebar */}
+    <div className="flex min-h-screen w-full bg-navy-950 font-sans antialiased text-slate-100">
+      {/* Collapsible Sticky Desktop + Mobile (<768px) Slide-Out Sidebar */}
       <Sidebar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
         isCollapsed={sidebarCollapsed}
         setIsCollapsed={setSidebarCollapsed}
         mobileOpen={mobileMenuOpen}
         setMobileOpen={setMobileMenuOpen}
       />
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      {/* Main Content Area (resizes dynamically alongside sidebar) */}
+      <div className="flex-1 flex flex-col min-w-0">
         {showBanner && <EducationalBanner />}
 
         <Header
           activeTab={activeTab}
           currentPortfolio={currentPortfolio}
+          marketOverview={marketOverview}
           onRefresh={loadInitialData}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenAI={() => {
             setInitialAIPrompt('');
-            setActiveTab('assistant');
+            navigate('/assistant');
           }}
         />
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8">
           <div className="max-w-7xl mx-auto">
             {loading ? (
               <div className="h-96 flex flex-col items-center justify-center gap-3">
@@ -156,92 +175,111 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <>
-                {activeTab === 'dashboard' && (
-                  <DashboardView
-                    portfolio={currentPortfolio}
-                    marketOverview={marketOverview}
-                    savedSimulations={savedSimulations}
-                    onNavigate={setActiveTab}
-                    onSelectPortfolio={(sim) => {
-                      handleSelectPortfolio(sim);
-                      setActiveTab('simulator');
-                    }}
-                    onAskAI={handleAskAIWithContext}
-                  />
-                )}
-
-                {activeTab === 'assets' && (
-                  <ExploreAssetsView
-                    assets={assets}
-                    onAddToSimulation={handleAddToSimulation}
-                    onAskAI={handleAskAIWithContext}
-                  />
-                )}
-
-                {activeTab === 'simulator' && (
-                  <PortfolioSimulatorView
-                    allAssets={assets}
-                    currentPortfolio={currentPortfolio}
-                    savedSimulations={savedSimulations}
-                    pendingAssetToAdd={pendingAssetToAdd}
-                    onClearPendingAsset={() => setPendingAssetToAdd(null)}
-                    onSavePortfolio={handlePortfolioSaved}
-                    onSelectPortfolio={handleSelectPortfolio}
-                    onDeletePortfolio={handleDeletePortfolio}
-                    onAskAI={handleAskAIWithContext}
-                    defaultCurrency={defaultCurrency}
-                  />
-                )}
-
-                {activeTab === 'risk' && (
-                  <RiskAnalysisView
-                    currentPortfolio={currentPortfolio}
-                    savedSimulations={savedSimulations}
-                    onSelectPortfolio={handleSelectPortfolio}
-                    onAskAI={handleAskAIWithContext}
-                  />
-                )}
-
-                {activeTab === 'scenarios' && (
-                  <ScenarioComparisonView
-                    allAssets={assets}
-                    onAskAI={handleAskAIWithContext}
-                  />
-                )}
-
-                {activeTab === 'assistant' && (
-                  <AIAssistantView
-                    currentPortfolio={currentPortfolio}
-                    initialPrompt={initialAIPrompt}
-                  />
-                )}
-
-                {activeTab === 'learning' && (
-                  <LearningView
-                    onAskAI={handleAskAIWithContext}
-                    onNavigate={setActiveTab}
-                  />
-                )}
-
-                {activeTab === 'settings' && (
-                  <SettingsView
-                    settings={{
-                      defaultCurrency,
-                      sidebarCollapsed,
-                      showBanner
-                    }}
-                    onUpdateSettings={(next) => {
-                      setDefaultCurrency(next.defaultCurrency);
-                      setSidebarCollapsed(next.sidebarCollapsed);
-                      setShowBanner(next.showBanner);
-                    }}
-                    assets={assets}
-                    savedSimulations={savedSimulations}
-                    onRefreshData={loadInitialData}
-                  />
-                )}
-              </>
+              <Routes>
+                <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                <Route
+                  path="/dashboard"
+                  element={
+                    <DashboardView
+                      portfolio={currentPortfolio}
+                      marketOverview={marketOverview}
+                      savedSimulations={savedSimulations}
+                      onNavigate={navigateToSection}
+                      onSelectPortfolio={(sim) => {
+                        handleSelectPortfolio(sim);
+                        navigate('/simulator');
+                      }}
+                      onAskAI={handleAskAIWithContext}
+                    />
+                  }
+                />
+                <Route
+                  path="/assets"
+                  element={
+                    <ExploreAssetsView
+                      assets={assets}
+                      onAddToSimulation={handleAddToSimulation}
+                      onAskAI={handleAskAIWithContext}
+                    />
+                  }
+                />
+                <Route
+                  path="/simulator"
+                  element={
+                    <PortfolioSimulatorView
+                      allAssets={assets}
+                      currentPortfolio={currentPortfolio}
+                      savedSimulations={savedSimulations}
+                      pendingAssetToAdd={pendingAssetToAdd}
+                      onClearPendingAsset={() => setPendingAssetToAdd(null)}
+                      onSavePortfolio={handlePortfolioSaved}
+                      onSelectPortfolio={handleSelectPortfolio}
+                      onDeletePortfolio={handleDeletePortfolio}
+                      onAskAI={handleAskAIWithContext}
+                      defaultCurrency={defaultCurrency}
+                    />
+                  }
+                />
+                <Route
+                  path="/risk"
+                  element={
+                    <RiskAnalysisView
+                      currentPortfolio={currentPortfolio}
+                      savedSimulations={savedSimulations}
+                      onSelectPortfolio={handleSelectPortfolio}
+                      onAskAI={handleAskAIWithContext}
+                    />
+                  }
+                />
+                <Route
+                  path="/scenarios"
+                  element={
+                    <ScenarioComparisonView
+                      allAssets={assets}
+                      onAskAI={handleAskAIWithContext}
+                    />
+                  }
+                />
+                <Route
+                  path="/assistant"
+                  element={
+                    <AIAssistantView
+                      currentPortfolio={currentPortfolio}
+                      initialPrompt={initialAIPrompt}
+                    />
+                  }
+                />
+                <Route
+                  path="/learning"
+                  element={
+                    <LearningView
+                      onAskAI={handleAskAIWithContext}
+                      onNavigate={navigateToSection}
+                    />
+                  }
+                />
+                <Route
+                  path="/settings"
+                  element={
+                    <SettingsView
+                      settings={{
+                        defaultCurrency,
+                        sidebarCollapsed,
+                        showBanner
+                      }}
+                      onUpdateSettings={(next) => {
+                        setDefaultCurrency(next.defaultCurrency);
+                        setSidebarCollapsed(next.sidebarCollapsed);
+                        setShowBanner(next.showBanner);
+                      }}
+                      assets={assets}
+                      savedSimulations={savedSimulations}
+                      onRefreshData={loadInitialData}
+                    />
+                  }
+                />
+                <Route path="*" element={<Navigate to="/dashboard" replace />} />
+              </Routes>
             )}
           </div>
         </main>

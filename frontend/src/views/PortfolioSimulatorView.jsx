@@ -18,6 +18,7 @@ import {
   ResponsiveContainer
 } from 'recharts';
 import RiskBadge from '../components/RiskBadge';
+import DataSourceBadge from '../components/DataSourceBadge';
 import { api } from '../services/api';
 import {
   CATEGORY_ORDER,
@@ -101,10 +102,11 @@ export default function PortfolioSimulatorView({
 
   const getPriceInBase = (asset) => {
     if (!asset) return 1;
+    const fxSpot = assetMap['USDINR']?.current_price || asset.fx_rate_to_inr || 92.98;
     if (baseCurrency === 'USD') {
-      return asset.currency === 'INR' ? asset.current_price / 84.20 : asset.current_price;
+      return asset.currency === 'INR' ? asset.current_price / fxSpot : asset.current_price;
     }
-    return asset.currency === 'USD' ? asset.current_price * asset.fx_rate_to_inr : asset.current_price;
+    return asset.currency === 'USD' ? asset.current_price * fxSpot : asset.current_price;
   };
 
   const totalWeight = allocations.reduce((sum, item) => sum + (parseFloat(item.weight) || 0), 0);
@@ -292,9 +294,10 @@ export default function PortfolioSimulatorView({
               Unified Multi-Asset Engine
             </span>
             <RiskBadge level={metrics.risk_category} />
-            <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-full">
-              Synthetic Demo Data
-            </span>
+            <DataSourceBadge
+              dataSource={simulationResult?.has_synthetic_data ? 'synthetic' : 'real'}
+              provider="Live market feeds"
+            />
           </div>
           <h2 className="text-xl font-bold text-slate-100 mt-1">Virtual Portfolio Simulator</h2>
           <p className="text-xs text-slate-400 mt-0.5">
@@ -528,7 +531,11 @@ export default function PortfolioSimulatorView({
                 const allocatedVal = allocationMode === 'amount'
                   ? (parseFloat(item.amount) || 0)
                   : ((parseFloat(item.weight) || 0) / 100.0) * initialAmount;
-                const units = allocatedVal / Math.max(priceBase, 1e-8);
+                const allowFrac = asset.allow_fractional !== false;
+                const rawUnits = allocatedVal / Math.max(priceBase, 1e-8);
+                const isWholeApplied = !allowFrac && allocatedVal >= priceBase;
+                const units = isWholeApplied ? Math.floor(rawUnits) : rawUnits;
+                const cashResidual = isWholeApplied ? Math.max(0, allocatedVal - units * priceBase) : 0;
                 const simItem = simulationResult?.allocations?.find((a) => a.symbol === item.symbol);
 
                 return (
@@ -550,6 +557,7 @@ export default function PortfolioSimulatorView({
                           {asset.category}
                         </span>
                         <RiskBadge level={asset.risk_level} />
+                        <DataSourceBadge dataSource={asset.data_source} provider={asset.source_provider} compact />
                       </div>
 
                       <button
@@ -611,7 +619,14 @@ export default function PortfolioSimulatorView({
                       </span>
                       <span className="text-slate-200">
                         {formatMoney(allocatedVal, baseCurrency)} →{' '}
-                        <strong className="text-cyan-300">{units.toFixed(4)} {asset.unit_label}</strong>
+                        <strong className="text-cyan-300">
+                          {isWholeApplied ? units : units.toFixed(4)} {asset.unit_label}
+                        </strong>
+                        {cashResidual > 0 && (
+                          <span className="text-[10px] text-slate-400 ml-1">
+                            (+{formatMoney(cashResidual, baseCurrency)} cash)
+                          </span>
+                        )}
                       </span>
                     </div>
 

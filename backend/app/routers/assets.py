@@ -5,6 +5,7 @@ from typing import List, Optional
 from ..database import get_db
 from ..models import Asset, HistoricalPrice
 from ..schemas import AssetResponse, AssetDetailResponse, HistoricalPricePoint
+from ..seed_data import refresh_all_market_data
 
 router = APIRouter(prefix="/api/assets", tags=["Assets"])
 
@@ -27,6 +28,7 @@ def serialize_asset(asset: Asset) -> dict:
         "price_in_inr": round(float(asset.current_price * asset.fx_rate_to_inr), 2),
         "price_label": asset.price_label,
         "unit_label": asset.unit_label,
+        "allow_fractional": asset.allow_fractional,
         "market_calendar": asset.market_calendar,
         "trading_days_per_year": asset.trading_days_per_year,
         "risk_level": asset.risk_level,
@@ -39,6 +41,8 @@ def serialize_asset(asset: Asset) -> dict:
         "market_cap_or_aum": asset.market_cap_or_aum,
         "expense_or_pe": asset.expense_or_pe,
         "asset_metadata": meta,
+        "data_source": asset.data_source or "synthetic",
+        "source_provider": asset.source_provider or "Synthetic GBM",
         "data_source_label": asset.data_source_label,
         "is_simulated": asset.is_simulated,
     }
@@ -67,6 +71,19 @@ def get_assets(
     return [serialize_asset(a) for a in query.all()]
 
 
+@router.post("/refresh-market-data")
+def refresh_market_data(db: Session = Depends(get_db)):
+    summary = refresh_all_market_data(db)
+    real_count = sum(1 for v in summary.values() if v == "real")
+    synthetic_count = sum(1 for v in summary.values() if v == "synthetic")
+    return {
+        "status": "ok",
+        "real_count": real_count,
+        "synthetic_count": synthetic_count,
+        "sources": summary
+    }
+
+
 @router.get("/categories")
 def get_categories():
     return [
@@ -89,7 +106,7 @@ def get_categories():
         {
             "name": "Gold",
             "displayName": "Gold & Bullion ETFs",
-            "description": "24K Sovereign Gold benchmarks (per gram) and Gold ETFs acting as inflation & crisis hedges.",
+            "description": "24K Gold benchmarks (per gram) and Gold ETFs acting as inflation & crisis hedges.",
             "benchmarkRisk": "Low",
             "unitLabel": "Grams / ETF Units",
             "priceLabel": "Benchmark / ETF Price"
@@ -138,7 +155,8 @@ def get_asset_detail(symbol: str, db: Session = Depends(get_db)):
         HistoricalPricePoint(
             date=p.date,
             close_price=p.close_price,
-            daily_return=p.daily_return
+            daily_return=p.daily_return,
+            data_source=p.data_source or asset.data_source or "synthetic"
         )
         for p in prices
     ]

@@ -25,6 +25,12 @@ export const api = {
     return res.json();
   },
 
+  async refreshMarketData() {
+    const res = await fetch(`${API_BASE}/assets/refresh-market-data`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to refresh live market data');
+    return res.json();
+  },
+
   // Market
   async getMarketOverview() {
     const res = await fetch(`${API_BASE}/market/overview`);

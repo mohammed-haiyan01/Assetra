@@ -12,9 +12,9 @@ from ..schemas import (
     PortfolioMetrics,
     BacktestPoint
 )
-from ..services.quant_engine import compute_portfolio_simulation
+from ..services.quant_engine import compute_portfolio_simulation, compute_units_and_residual
 from .risk import get_asset_prices_data
-from .simulations import _price_in_base
+from .simulations import _price_in_base, _get_usdinr_spot
 
 router = APIRouter(prefix="/api/scenarios", tags=["Scenario Analysis"])
 
@@ -34,6 +34,8 @@ def run_hypothetical_portfolio_sim(
         if s not in db_assets:
             raise HTTPException(status_code=404, detail=f"Asset symbol {s} is not found.")
 
+    allow_frac_map = {s: db_assets[s].allow_fractional for s in symbols}
+    usdinr_spot = _get_usdinr_spot(db)
     dates, mat, ann_days = get_asset_prices_data(symbols, db, base_currency=base_currency)
     sim_res = compute_portfolio_simulation(
         dates=dates,
@@ -41,20 +43,25 @@ def run_hypothetical_portfolio_sim(
         prices_matrix=mat,
         weights_dict=weights_dict,
         initial_amount=initial_amount,
-        annualization_days=ann_days
+        annualization_days=ann_days,
+        allow_fractional_map=allow_frac_map
     )
     m = sim_res["metrics"]
     per_asset_pnl = sim_res.get("per_asset_pnl", {})
 
     allocations = []
     category_totals: Dict[str, float] = {}
+    has_synthetic = False
     for it in items_list:
         asset = db_assets[it.symbol.upper()]
         cat = asset.category
         category_totals[cat] = category_totals.get(cat, 0.0) + it.weight_pct
         allocated_amt = (it.weight_pct / 100.0) * initial_amount
-        price_base = _price_in_base(asset, base_currency)
-        units = allocated_amt / max(price_base, 1e-8)
+        price_base = _price_in_base(asset, base_currency, usdinr_spot)
+        ur = compute_units_and_residual(allocated_amt, price_base, allow_fractional=asset.allow_fractional)
+        ds = asset.data_source or "synthetic"
+        if ds != "real":
+            has_synthetic = True
         pnl_info = per_asset_pnl.get(asset.symbol, {})
 
         allocations.append(PortfolioItemDetail(
@@ -65,14 +72,17 @@ def run_hypothetical_portfolio_sim(
             allocated_amount=round(allocated_amt, 2),
             native_price=asset.current_price,
             native_currency=asset.currency,
-            fx_rate_to_inr=asset.fx_rate_to_inr,
+            fx_rate_to_inr=usdinr_spot if asset.currency == "USD" else 1.0,
             price_in_base=round(price_base, 4),
             unit_label=asset.unit_label,
+            allow_fractional=asset.allow_fractional,
             price_label=asset.price_label,
-            units=round(units, 6),
+            units=round(ur["units"], 6) if asset.allow_fractional or ur["units"] < 1 else int(ur["units"]),
+            cash_residual=ur["cash_residual"],
             simulated_current_value=pnl_info.get("simulated_current_value", allocated_amt),
             profit_loss_amount=pnl_info.get("profit_loss_amount", 0.0),
             profit_loss_pct=pnl_info.get("profit_loss_pct", 0.0),
+            data_source=ds,
             risk_level=asset.risk_level
         ))
 
@@ -106,7 +116,8 @@ def run_hypothetical_portfolio_sim(
         metrics=metrics,
         allocations=allocations,
         category_breakdown=category_totals,
-        backtest_series=backtest_series
+        backtest_series=backtest_series,
+        has_synthetic_data=has_synthetic
     )
 
 
@@ -210,7 +221,7 @@ def compare_scenarios(payload: ScenarioCompareRequest, db: Session = Depends(get
         "Cross-Asset Diversification: Blending Indian Stocks, US Stocks, Gold, Mutual Funds, Forex, and Crypto spreads macro and currency exposure.",
         "Volatility Cushioning: Gold and Forex pairs typically show low correlation to equities and crypto, reducing drawdowns.",
         "Sharpe Ratio Trade-off: Higher nominal returns from high-beta assets (like NVDA or BTC) often come with much deeper drawdowns.",
-        "Synthetic Data Notice: All calculations use calibrated synthetic demo data; historical simulations never guarantee future returns."
+        "Educational Caveat: Historical simulations never guarantee future returns."
     ]
 
     return ScenarioCompareResponse(

@@ -17,6 +17,7 @@ import {
   ResponsiveContainer
 } from 'recharts';
 import RiskBadge from '../components/RiskBadge';
+import DataSourceBadge from '../components/DataSourceBadge';
 import { api } from '../services/api';
 import { formatMoney } from '../utils/formatters';
 
@@ -82,9 +83,7 @@ export default function RiskAnalysisView({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs uppercase font-bold tracking-wider text-cyan-400 font-mono">Quantitative Engine</span>
             <RiskBadge level={metrics.risk_category} />
-            <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-full">
-              Synthetic Demo Data
-            </span>
+            <DataSourceBadge dataSource={riskData?.has_synthetic_data ? 'synthetic' : 'real'} />
           </div>
           <h2 className="text-xl font-bold text-slate-100 mt-1">
             Multi-Asset Risk &amp; Correlation Analytics

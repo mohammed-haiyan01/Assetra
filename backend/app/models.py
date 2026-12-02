@@ -9,16 +9,17 @@ class Asset(Base):
     id = Column(Integer, primary_key=True, index=True)
     symbol = Column(String(30), unique=True, index=True, nullable=False)
     name = Column(String(100), nullable=False)
-    # 6 distinct asset classes: Indian Stocks, US Stocks, Gold, Mutual Funds, Forex, Cryptocurrencies
+    # 6 asset classes: Indian Stocks, US Stocks, Gold, Mutual Funds, Forex, Cryptocurrencies
     category = Column(String(50), index=True, nullable=False)
     current_price = Column(Float, nullable=False)
     currency = Column(String(10), default="INR")  # Native currency: INR or USD
-    fx_rate_to_inr = Column(Float, default=1.0)    # Conversion rate to base INR
-    price_label = Column(String(40), default="Market Price")  # Market Price (Adj.), Benchmark Price, NAV, Exchange Rate, Spot Price
-    unit_label = Column(String(30), default="Shares")         # Shares, Grams, ETF Units, MF Units, FX Units, Coins
+    fx_rate_to_inr = Column(Float, default=1.0)    # Dynamic spot conversion rate to INR
+    price_label = Column(String(40), default="Market Price")
+    unit_label = Column(String(30), default="Shares")
+    allow_fractional = Column(Boolean, default=True)
     market_calendar = Column(String(50), default="NSE/BSE (252d)")
-    trading_days_per_year = Column(Integer, default=252)      # 252 (Stocks/MF/Gold), 260 (Forex 24x5), 365 (Crypto 24/7)
-    risk_level = Column(String(20), nullable=False)           # Low, Moderate, High, Very High
+    trading_days_per_year = Column(Integer, default=252)  # 252 (Stocks/MF/Gold), 260 (Forex), 365 (Crypto)
+    risk_level = Column(String(20), nullable=False)
     description = Column(Text, nullable=False)
     volatility_1y = Column(Float, nullable=False)
     cagr_3y = Column(Float, nullable=False)
@@ -27,8 +28,10 @@ class Asset(Base):
     change_24h_pct = Column(Float, default=0.0)
     market_cap_or_aum = Column(String(50), nullable=True)
     expense_or_pe = Column(String(50), nullable=True)
-    asset_metadata = Column(Text, nullable=True)  # JSON string of asset-class-specific fields
-    data_source_label = Column(String(120), default="Synthetic / Demo Educational Dataset")
+    asset_metadata = Column(Text, nullable=True)
+    data_source = Column(String(20), default="synthetic")  # "real" or "synthetic"
+    source_provider = Column(String(60), default="Synthetic GBM")
+    data_source_label = Column(String(120), default="Demo data (Synthetic Educational Dataset)")
     is_simulated = Column(Boolean, default=True)
 
     historical_prices = relationship("HistoricalPrice", back_populates="asset", cascade="all, delete-orphan")
@@ -42,6 +45,7 @@ class HistoricalPrice(Base):
     date = Column(String(10), index=True, nullable=False)  # YYYY-MM-DD
     close_price = Column(Float, nullable=False)
     daily_return = Column(Float, default=0.0)
+    data_source = Column(String(20), default="synthetic")  # "real" or "synthetic"
 
     asset = relationship("Asset", back_populates="historical_prices")
 
@@ -55,14 +59,13 @@ class VirtualPortfolio(Base):
     initial_amount = Column(Float, default=10000.0)
     currency = Column(String(10), default="INR")
     created_at = Column(DateTime, default=datetime.utcnow)
-    
-    # Calculated summary metrics
+
     expected_cagr = Column(Float, default=0.0)
     annualized_volatility = Column(Float, default=0.0)
     sharpe_ratio = Column(Float, default=0.0)
     max_drawdown = Column(Float, default=0.0)
     var_95 = Column(Float, default=0.0)
-    diversification_score = Column(Float, default=0.0)  # 0 to 100
+    diversification_score = Column(Float, default=0.0)
     risk_category = Column(String(40), default="Balanced (Moderate Risk)")
 
     items = relationship("PortfolioItem", back_populates="portfolio", cascade="all, delete-orphan")

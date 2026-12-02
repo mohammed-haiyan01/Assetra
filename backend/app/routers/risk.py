@@ -24,8 +24,8 @@ def get_asset_prices_data(
 ) -> Tuple[List[str], np.ndarray, int]:
     """
     Fetches historical prices across assets with different market calendars (252d, 260d, 365d)
-    and currencies (INR, USD), aligns them onto a synchronized evaluation calendar with forward-fill (LOCF),
-    and converts all series into the portfolio's base currency (INR or USD).
+    and currencies (INR, USD), aligns them onto a common date index with LOCF forward-fill,
+    and converts USD assets to INR (or vice versa) using USDINR historical series.
     Returns (dates, T x K matrix, annualization_days).
     """
     unique_symbols = list(dict.fromkeys([s.upper() for s in symbols]))
@@ -33,7 +33,6 @@ def get_asset_prices_data(
     if not db_assets:
         raise HTTPException(status_code=400, detail="Requested assets not found.")
 
-    # Determine annualization calendar based on asset composition
     calendars = {db_assets[s].trading_days_per_year for s in unique_symbols if s in db_assets}
     if calendars == {365}:
         annualization_days = 365
@@ -45,7 +44,6 @@ def get_asset_prices_data(
         annualization_days = 252
         include_weekends = False
 
-    # Also pull USDINR historical series if needed for FX conversion
     fetch_symbols = list(set(unique_symbols + ["USDINR"]))
     prices = (
         db.query(HistoricalPrice.date, HistoricalPrice.symbol, HistoricalPrice.close_price)
@@ -65,7 +63,6 @@ def get_asset_prices_data(
         if sym in unique_symbols:
             all_dates_set.add(date_str)
 
-    # Filter calendar dates
     candidate_dates = sorted(all_dates_set)
     if not include_weekends:
         candidate_dates = [
@@ -73,7 +70,6 @@ def get_asset_prices_data(
             if datetime.strptime(d, "%Y-%m-%d").weekday() < 5
         ]
 
-    # Find common overlapping start date where every symbol has at least one prior/current observation
     first_dates = [min(by_symbol[s].keys()) for s in unique_symbols if s in by_symbol and by_symbol[s]]
     if len(first_dates) != len(unique_symbols):
         raise HTTPException(status_code=400, detail="Missing historical price records for one or more symbols.")
@@ -83,12 +79,11 @@ def get_asset_prices_data(
     if len(eval_dates) < 2:
         raise HTTPException(status_code=400, detail="Insufficient overlapping price dates across selected assets.")
 
-    # Forward-fill each symbol on eval_dates and convert to base_currency
     usdinr_map = by_symbol.get("USDINR", {})
     last_fx = 84.20
     if usdinr_map:
-        first_fx_key = min(usdinr_map.keys())
-        last_fx = usdinr_map[first_fx_key]
+        prior_fx_dates = [dt for dt in sorted(usdinr_map.keys()) if dt <= eval_dates[0]]
+        last_fx = usdinr_map[prior_fx_dates[-1]] if prior_fx_dates else usdinr_map[min(usdinr_map.keys())]
 
     fx_series = np.zeros(len(eval_dates), dtype=float)
     for i, d in enumerate(eval_dates):
@@ -102,7 +97,6 @@ def get_asset_prices_data(
         sym_map = by_symbol[sym]
         asset = db_assets[sym]
 
-        # Seed initial LOCF price
         prior_dates = [dt for dt in sorted(sym_map.keys()) if dt <= eval_dates[0]]
         last_p = sym_map[prior_dates[-1]] if prior_dates else sym_map[min(sym_map.keys())]
 
@@ -110,14 +104,12 @@ def get_asset_prices_data(
             if d in sym_map:
                 last_p = sym_map[d]
 
-            # Currency conversion to base_currency (INR or USD)
             if base_currency.upper() == "USD":
                 if asset.currency.upper() == "INR":
                     mat[i, j] = last_p / max(fx_series[i], 1e-6)
                 else:
                     mat[i, j] = last_p
             else:
-                # Default base_currency == INR
                 if asset.currency.upper() == "USD":
                     mat[i, j] = last_p * fx_series[i]
                 else:
@@ -139,6 +131,7 @@ def analyze_portfolio_risk(payload: RiskAnalyzePortfolioRequest, db: Session = D
         if s not in db_assets:
             raise HTTPException(status_code=404, detail=f"Asset symbol {s} not recognized.")
 
+    allow_frac_map = {s: db_assets[s].allow_fractional for s in symbols}
     dates, mat, ann_days = get_asset_prices_data(symbols, db, base_currency=payload.currency)
 
     sim_result = compute_portfolio_simulation(
@@ -147,7 +140,8 @@ def analyze_portfolio_risk(payload: RiskAnalyzePortfolioRequest, db: Session = D
         prices_matrix=mat,
         weights_dict=weights_dict,
         initial_amount=payload.initial_amount,
-        annualization_days=ann_days
+        annualization_days=ann_days,
+        allow_fractional_map=allow_frac_map
     )
 
     m = sim_result["metrics"]
@@ -166,8 +160,12 @@ def analyze_portfolio_risk(payload: RiskAnalyzePortfolioRequest, db: Session = D
     )
 
     contributions = []
+    has_synthetic = False
     for c in sim_result["asset_contributions"]:
         sym = c["symbol"]
+        ds = db_assets[sym].data_source or "synthetic"
+        if ds != "real":
+            has_synthetic = True
         contributions.append(AssetContribution(
             symbol=sym,
             name=db_assets[sym].name,
@@ -175,7 +173,8 @@ def analyze_portfolio_risk(payload: RiskAnalyzePortfolioRequest, db: Session = D
             weight_pct=c["weight_pct"],
             risk_contribution_pct=c["risk_contribution_pct"],
             volatility_individual=c["volatility_individual"],
-            cagr_individual=c["cagr_individual"]
+            cagr_individual=c["cagr_individual"],
+            data_source=ds
         ))
 
     vol = m["annualized_volatility"]
@@ -202,6 +201,7 @@ def analyze_portfolio_risk(payload: RiskAnalyzePortfolioRequest, db: Session = D
             symbols=sim_result["correlation_matrix"]["symbols"],
             matrix=sim_result["correlation_matrix"]["matrix"]
         ),
+        has_synthetic_data=has_synthetic,
         risk_explanation=" ".join(explanation_parts)
     )
 
@@ -238,9 +238,10 @@ def analyze_asset_risk(symbol: str, db: Session = Depends(get_db)):
         "price_label": asset.price_label,
         "unit_label": asset.unit_label,
         "market_calendar": asset.market_calendar,
+        "data_source": asset.data_source or "synthetic",
         "risk_level": asset.risk_level,
         "current_price": asset.current_price,
         "metrics": metrics,
         "drawdown_history": dd_points,
-        "educational_notes": f"{asset.name} ({asset.category}) trades on {asset.market_calendar} and is classified as {asset.risk_level} risk with an annualized volatility of {metrics['volatility']}%. Maximum synthetic drawdown reached {metrics['max_drawdown']}%."
+        "educational_notes": f"{asset.name} ({asset.category}) uses {asset.market_calendar} and is classified as {asset.risk_level} risk with an annualized volatility of {metrics['volatility']}%. Maximum historical drawdown reached {metrics['max_drawdown']}%."
     }

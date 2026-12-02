@@ -17,6 +17,7 @@ import {
   ResponsiveContainer
 } from 'recharts';
 import { api } from '../services/api';
+import DataSourceBadge from '../components/DataSourceBadge';
 import { CATEGORY_ORDER, formatMoney, formatNativeAssetPrice } from '../utils/formatters';
 
 function ScenarioPortfolioEditor({
@@ -254,9 +255,13 @@ export default function ScenarioComparisonView({ allAssets, onAskAI }) {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs uppercase font-bold tracking-wider text-purple-400 font-mono">What-If Analysis</span>
-            <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-full">
-              Synthetic Demo Data
-            </span>
+            <DataSourceBadge
+              dataSource={
+                comparisonResult?.portfolio_a?.has_synthetic_data || comparisonResult?.portfolio_b?.has_synthetic_data
+                  ? 'synthetic'
+                  : 'real'
+              }
+            />
           </div>
           <h2 className="text-xl font-bold text-slate-100 mt-1">Multi-Asset Scenario Comparison</h2>
           <p className="text-xs text-slate-400 mt-0.5">

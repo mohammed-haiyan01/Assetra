@@ -10,20 +10,25 @@ from ..schemas import (
     PortfolioMetrics,
     BacktestPoint
 )
-from ..services.quant_engine import compute_portfolio_simulation
+from ..services.quant_engine import compute_portfolio_simulation, compute_units_and_residual
 from .risk import get_asset_prices_data
 
 router = APIRouter(prefix="/api/simulations", tags=["Portfolio Simulator"])
 
 
-def _price_in_base(asset: Asset, base_currency: str) -> float:
+def _get_usdinr_spot(db: Session) -> float:
+    usdinr = db.query(Asset).filter(Asset.symbol == "USDINR").first()
+    return float(usdinr.current_price) if usdinr else 84.20
+
+
+def _price_in_base(asset: Asset, base_currency: str, usdinr_spot: float) -> float:
     if base_currency.upper() == "USD":
         if asset.currency.upper() == "INR":
-            return asset.current_price / 84.20
+            return asset.current_price / max(usdinr_spot, 1e-6)
         return asset.current_price
     else:
         if asset.currency.upper() == "USD":
-            return asset.current_price * asset.fx_rate_to_inr
+            return asset.current_price * usdinr_spot
         return asset.current_price
 
 
@@ -32,8 +37,10 @@ def format_simulation_response(portfolio: VirtualPortfolio, db: Session) -> Port
     symbols = [item.symbol for item in items]
     weights_dict = {item.symbol: item.weight_pct for item in items}
     db_assets = {a.symbol: a for a in db.query(Asset).filter(Asset.symbol.in_(symbols)).all()}
+    allow_frac_map = {s: db_assets[s].allow_fractional for s in symbols if s in db_assets}
 
     base_ccy = (portfolio.currency or "INR").upper()
+    usdinr_spot = _get_usdinr_spot(db)
     dates, mat, ann_days = get_asset_prices_data(symbols, db, base_currency=base_ccy)
     sim_res = compute_portfolio_simulation(
         dates=dates,
@@ -41,12 +48,15 @@ def format_simulation_response(portfolio: VirtualPortfolio, db: Session) -> Port
         prices_matrix=mat,
         weights_dict=weights_dict,
         initial_amount=portfolio.initial_amount,
-        annualization_days=ann_days
+        annualization_days=ann_days,
+        allow_fractional_map=allow_frac_map
     )
     per_asset_pnl = sim_res.get("per_asset_pnl", {})
 
     allocations = []
     category_totals: Dict[str, float] = {}
+    has_synthetic = False
+
     for item in items:
         asset = db_assets.get(item.symbol)
         cat = asset.category if asset else "Other"
@@ -54,9 +64,14 @@ def format_simulation_response(portfolio: VirtualPortfolio, db: Session) -> Port
 
         native_price = asset.current_price if asset else 0.0
         native_ccy = asset.currency if asset else "INR"
-        fx_rate = asset.fx_rate_to_inr if asset else 1.0
-        price_base = _price_in_base(asset, base_ccy) if asset else 0.0
-        spot_units = item.allocated_amount / max(price_base, 1e-8)
+        fx_rate = usdinr_spot if native_ccy == "USD" else 1.0
+        price_base = _price_in_base(asset, base_ccy, usdinr_spot) if asset else 0.0
+        allow_frac = asset.allow_fractional if asset else True
+        ur = compute_units_and_residual(item.allocated_amount, price_base, allow_fractional=allow_frac)
+
+        ds = asset.data_source if asset else "synthetic"
+        if ds != "real":
+            has_synthetic = True
 
         pnl_info = per_asset_pnl.get(item.symbol, {})
         sim_val = pnl_info.get("simulated_current_value", item.allocated_amount)
@@ -74,11 +89,14 @@ def format_simulation_response(portfolio: VirtualPortfolio, db: Session) -> Port
             fx_rate_to_inr=fx_rate,
             price_in_base=round(price_base, 4),
             unit_label=asset.unit_label if asset else "Units",
+            allow_fractional=allow_frac,
             price_label=asset.price_label if asset else "Price",
-            units=round(spot_units, 6),
+            units=round(ur["units"], 6) if allow_frac or ur["units"] < 1 else int(ur["units"]),
+            cash_residual=ur["cash_residual"],
             simulated_current_value=sim_val,
             profit_loss_amount=pnl_amt,
             profit_loss_pct=pnl_pct,
+            data_source=ds or "synthetic",
             risk_level=asset.risk_level if asset else "Moderate"
         ))
 
@@ -107,11 +125,12 @@ def format_simulation_response(portfolio: VirtualPortfolio, db: Session) -> Port
     )
 
     ccy_sym = "$" if base_ccy == "USD" else "₹"
+    src_note = "Includes synthetic demo series." if has_synthetic else "All holdings use real historical data."
     ai_interp = (
         f"Multi-asset portfolio '{portfolio.name}' ({ccy_sym}{portfolio.initial_amount:,.2f} across {len(category_totals)} asset classes) "
         f"shows a simulated value of {ccy_sym}{m['total_value']:,.2f} ({'+' if m['total_pnl_amount'] >= 0 else ''}{m['total_pnl_pct']}% P&L), "
         f"annualized volatility of {m['annualized_volatility']}%, and Sharpe ratio of {m['sharpe_ratio']}. "
-        f"Diversification score is {m['diversification_score']}/100 ({m['risk_category']}). All figures use synthetic demo datasets."
+        f"Diversification score is {m['diversification_score']}/100 ({m['risk_category']}). {src_note}"
     )
 
     return PortfolioSimulationResponse(
@@ -124,6 +143,7 @@ def format_simulation_response(portfolio: VirtualPortfolio, db: Session) -> Port
         allocations=allocations,
         category_breakdown=category_totals,
         backtest_series=backtest_series,
+        has_synthetic_data=has_synthetic,
         ai_interpretation=ai_interp,
         created_at=portfolio.created_at
     )
@@ -149,7 +169,9 @@ def create_portfolio_simulation(payload: PortfolioSimulationRequest, db: Session
         if s not in db_assets:
             raise HTTPException(status_code=404, detail=f"Asset symbol {s} is not found.")
 
+    allow_frac_map = {s: db_assets[s].allow_fractional for s in symbols}
     base_ccy = (payload.currency or "INR").upper()
+    usdinr_spot = _get_usdinr_spot(db)
     dates, mat, ann_days = get_asset_prices_data(symbols, db, base_currency=base_ccy)
     sim_res = compute_portfolio_simulation(
         dates=dates,
@@ -157,7 +179,8 @@ def create_portfolio_simulation(payload: PortfolioSimulationRequest, db: Session
         prices_matrix=mat,
         weights_dict=weights_dict,
         initial_amount=payload.initial_amount,
-        annualization_days=ann_days
+        annualization_days=ann_days,
+        allow_fractional_map=allow_frac_map
     )
     m = sim_res["metrics"]
 
@@ -180,16 +203,16 @@ def create_portfolio_simulation(payload: PortfolioSimulationRequest, db: Session
     for item in payload.items:
         sym = item.symbol.upper()
         asset = db_assets[sym]
-        price_base = _price_in_base(asset, base_ccy)
+        price_base = _price_in_base(asset, base_ccy, usdinr_spot)
         allocated_amt = (item.weight_pct / 100.0) * payload.initial_amount
-        units = allocated_amt / max(price_base, 1e-8)
+        ur = compute_units_and_residual(allocated_amt, price_base, allow_fractional=asset.allow_fractional)
 
         db.add(PortfolioItem(
             portfolio_id=portfolio.id,
             symbol=sym,
             weight_pct=item.weight_pct,
             allocated_amount=round(allocated_amt, 2),
-            units=round(units, 6)
+            units=round(ur["units"], 6)
         ))
 
     db.commit()

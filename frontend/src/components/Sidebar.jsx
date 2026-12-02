@@ -1,4 +1,5 @@
 import React from 'react';
+import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   Compass,
@@ -16,29 +17,22 @@ import {
 } from 'lucide-react';
 
 export const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'assets', label: 'Explore Assets', icon: Compass },
-  { id: 'simulator', label: 'Portfolio Simulator', icon: Sliders },
-  { id: 'risk', label: 'Risk Analysis', icon: ShieldCheck },
-  { id: 'scenarios', label: 'Scenario Comparison', icon: GitCompare },
-  { id: 'assistant', label: 'AI Assistant', icon: Bot, badge: 'AI' },
-  { id: 'learning', label: 'Financial Learning', icon: BookOpen },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'dashboard', path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'assets', path: '/assets', label: 'Explore Assets', icon: Compass },
+  { id: 'simulator', path: '/simulator', label: 'Portfolio Simulator', icon: Sliders },
+  { id: 'risk', path: '/risk', label: 'Risk Analysis', icon: ShieldCheck },
+  { id: 'scenarios', path: '/scenarios', label: 'Scenario Comparison', icon: GitCompare },
+  { id: 'assistant', path: '/assistant', label: 'AI Assistant', icon: Bot, badge: 'AI' },
+  { id: 'learning', path: '/learning', label: 'Financial Learning', icon: BookOpen },
+  { id: 'settings', path: '/settings', label: 'Settings', icon: Settings },
 ];
 
 export default function Sidebar({
-  activeTab,
-  setActiveTab,
   isCollapsed,
   setIsCollapsed,
   mobileOpen,
   setMobileOpen
 }) {
-  const handleSelect = (id) => {
-    setActiveTab(id);
-    if (setMobileOpen) setMobileOpen(false);
-  };
-
   const renderSidebarContent = (mobileMode = false) => {
     const collapsed = !mobileMode && isCollapsed;
 
@@ -104,39 +98,44 @@ export default function Sidebar({
             </div>
           )}
 
-          {/* Navigation Links */}
+          {/* Client-Side Router Navigation Links */}
           <nav className={`p-3 space-y-1.5 ${collapsed ? 'mt-1' : 'mt-2'}`} aria-label="Main navigation">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
               return (
                 <div key={item.id} className="relative group">
-                  <button
-                    onClick={() => handleSelect(item.id)}
+                  <NavLink
+                    to={item.path}
+                    onClick={() => mobileMode && setMobileOpen(false)}
                     aria-label={item.label}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`w-full flex items-center ${collapsed ? 'justify-center px-2 py-2.5' : 'justify-between px-3.5 py-2.5'} rounded-xl text-sm font-medium transition-all relative ${
-                      isActive
-                        ? 'bg-gradient-to-r from-emerald-500/20 to-cyan-500/10 text-emerald-400 border border-emerald-500/30 shadow-sm'
-                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 border border-transparent'
-                    }`}
+                    className={({ isActive }) =>
+                      `w-full flex items-center ${collapsed ? 'justify-center px-2 py-2.5' : 'justify-between px-3.5 py-2.5'} rounded-xl text-sm font-medium transition-all relative ${
+                        isActive
+                          ? 'bg-gradient-to-r from-emerald-500/20 to-cyan-500/10 text-emerald-400 border border-emerald-500/30 shadow-sm'
+                          : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 border border-transparent'
+                      }`
+                    }
                   >
-                    {isActive && (
-                      <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-emerald-400" />
+                    {({ isActive }) => (
+                      <>
+                        {isActive && (
+                          <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-emerald-400" />
+                        )}
+                        <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3 min-w-0'}`}>
+                          <Icon className={`w-[18px] h-[18px] shrink-0 ${isActive ? 'text-emerald-400' : 'text-slate-400 group-hover:text-slate-200'}`} />
+                          {!collapsed && <span className="truncate text-[13px]">{item.label}</span>}
+                        </div>
+                        {!collapsed && item.badge && (
+                          <span className="flex items-center gap-1 text-[10px] font-semibold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 px-1.5 py-0.5 rounded-md font-mono shrink-0">
+                            <Sparkles className="w-2.5 h-2.5" />
+                            {item.badge}
+                          </span>
+                        )}
+                      </>
                     )}
-                    <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3 min-w-0'}`}>
-                      <Icon className={`w-[18px] h-[18px] shrink-0 ${isActive ? 'text-emerald-400' : 'text-slate-400 group-hover:text-slate-200'}`} />
-                      {!collapsed && <span className="truncate text-[13px]">{item.label}</span>}
-                    </div>
-                    {!collapsed && item.badge && (
-                      <span className="flex items-center gap-1 text-[10px] font-semibold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 px-1.5 py-0.5 rounded-md font-mono shrink-0">
-                        <Sparkles className="w-2.5 h-2.5" />
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
+                  </NavLink>
 
-                  {/* Custom floating tooltip in collapsed mode */}
+                  {/* Tooltip in collapsed mode */}
                   {collapsed && (
                     <div
                       role="tooltip"
@@ -156,12 +155,12 @@ export default function Sidebar({
           </nav>
         </div>
 
-        {/* Educational Mode Footer Card */}
+        {/* Footer Sandbox Card */}
         {collapsed ? (
           <div className="p-3 flex justify-center border-t border-slate-800/60">
             <div
               className="w-9 h-9 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-center"
-              title="Synthetic Demo Sandbox Active"
+              title="Educational Sandbox Active"
             >
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
             </div>
@@ -176,7 +175,7 @@ export default function Sidebar({
               </span>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              6 asset classes • Synthetic demo data. No real funds or trades.
+              Educational simulator across 6 asset classes. No real funds or trades.
             </p>
             <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500 font-mono">
               <span>LEARN • ANALYZE</span>
@@ -190,23 +189,24 @@ export default function Sidebar({
 
   return (
     <>
-      {/* Desktop Sticky/Fixed Sidebar */}
+      {/* Desktop Sticky Left Sidebar (>= 768px / md breakpoint) */}
       <aside
         data-testid="desktop-sidebar"
-        className={`hidden lg:flex flex-col bg-navy-900/95 backdrop-blur-md border-r border-slate-800/80 shrink-0 select-none z-30 transition-all duration-200 ${
+        className={`hidden md:flex flex-col sticky top-0 h-screen bg-navy-900/95 backdrop-blur-md border-r border-slate-800/80 shrink-0 select-none z-30 transition-all duration-200 ${
           isCollapsed ? 'w-[76px]' : 'w-64'
         }`}
       >
         {renderSidebarContent(false)}
       </aside>
 
-      {/* Mobile Slide-Out Drawer */}
+      {/* Mobile Slide-Out Drawer (< 768px) */}
       <div
-        className={`fixed inset-0 z-50 lg:hidden transition-opacity duration-200 ${
+        className={`fixed inset-0 z-50 md:hidden transition-opacity duration-200 ${
           mobileOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
         <div
+          data-testid="mobile-drawer-overlay"
           className="fixed inset-0 bg-black/70 backdrop-blur-sm"
           onClick={() => setMobileOpen(false)}
         />

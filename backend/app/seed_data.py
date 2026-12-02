@@ -1,15 +1,17 @@
+import os
 import json
 import numpy as np
 from datetime import datetime, timedelta
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from .models import Asset, HistoricalPrice, VirtualPortfolio, PortfolioItem
-from .services.quant_engine import compute_asset_metrics
+from .services.quant_engine import compute_asset_metrics, compute_units_and_residual
+from .services.market_data_fetcher import fetch_real_asset_history
 
-USD_TO_INR_BENCHMARK = 84.20
+USD_TO_INR_FALLBACK = 84.20
 
 SEED_ASSETS = [
-    # 1. INDIAN STOCKS
+    # 1. INDIAN STOCKS (Whole Shares, NSE/BSE 252d)
     {
         "symbol": "RELIANCE",
         "name": "Reliance Industries Ltd",
@@ -19,10 +21,11 @@ SEED_ASSETS = [
         "fx_rate_to_inr": 1.0,
         "price_label": "Adj. Close Price",
         "unit_label": "Shares",
+        "allow_fractional": False,
         "market_calendar": "NSE/BSE (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Moderate",
-        "description": "India's largest conglomerate spanning petrochemicals, telecom (Jio), retail, and new energy. Prices reflect corporate-action-adjusted synthetic close.",
+        "description": "India's largest conglomerate spanning petrochemicals, telecom (Jio), retail, and new energy. Uses corporate-action-adjusted prices.",
         "market_cap_or_aum": "₹20.1 Lakh Cr",
         "expense_or_pe": "P/E: 26.4",
         "asset_metadata": {"exchange": "NSE", "sector": "Energy & Telecom", "dividend_yield": "0.34%", "corporate_action_adj": "Split & Bonus Adjusted"},
@@ -38,6 +41,7 @@ SEED_ASSETS = [
         "fx_rate_to_inr": 1.0,
         "price_label": "Adj. Close Price",
         "unit_label": "Shares",
+        "allow_fractional": False,
         "market_calendar": "NSE/BSE (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Moderate",
@@ -57,6 +61,7 @@ SEED_ASSETS = [
         "fx_rate_to_inr": 1.0,
         "price_label": "Adj. Close Price",
         "unit_label": "Shares",
+        "allow_fractional": False,
         "market_calendar": "NSE/BSE (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Moderate",
@@ -76,6 +81,7 @@ SEED_ASSETS = [
         "fx_rate_to_inr": 1.0,
         "price_label": "Adj. Close Price",
         "unit_label": "Shares",
+        "allow_fractional": False,
         "market_calendar": "NSE/BSE (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Moderate",
@@ -87,20 +93,21 @@ SEED_ASSETS = [
         "base_annual_vol": 0.16,
     },
 
-    # 2. US STOCKS
+    # 2. US STOCKS (Fractional shares supported, NASDAQ 252d)
     {
         "symbol": "AAPL",
         "name": "Apple Inc.",
         "category": "US Stocks",
         "current_price": 228.50,
         "currency": "USD",
-        "fx_rate_to_inr": USD_TO_INR_BENCHMARK,
+        "fx_rate_to_inr": USD_TO_INR_FALLBACK,
         "price_label": "Adj. Close (USD)",
         "unit_label": "Shares",
+        "allow_fractional": True,
         "market_calendar": "NASDAQ (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Moderate",
-        "description": "Global consumer technology leader known for iPhone, Mac, Services ecosystem, and massive free cash flow. Quoted in USD; converted via USD/INR in INR portfolios.",
+        "description": "Global consumer technology leader known for iPhone, Mac, Services ecosystem, and massive free cash flow. Quoted in USD; converted via historical USD/INR.",
         "market_cap_or_aum": "$3.45 Trillion",
         "expense_or_pe": "P/E: 33.2",
         "asset_metadata": {"exchange": "NASDAQ", "sector": "Consumer Technology", "dividend_yield": "0.44%", "corporate_action_adj": "4-for-1 Split Adjusted"},
@@ -113,9 +120,10 @@ SEED_ASSETS = [
         "category": "US Stocks",
         "current_price": 418.20,
         "currency": "USD",
-        "fx_rate_to_inr": USD_TO_INR_BENCHMARK,
+        "fx_rate_to_inr": USD_TO_INR_FALLBACK,
         "price_label": "Adj. Close (USD)",
         "unit_label": "Shares",
+        "allow_fractional": True,
         "market_calendar": "NASDAQ (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Moderate",
@@ -132,9 +140,10 @@ SEED_ASSETS = [
         "category": "US Stocks",
         "current_price": 138.40,
         "currency": "USD",
-        "fx_rate_to_inr": USD_TO_INR_BENCHMARK,
+        "fx_rate_to_inr": USD_TO_INR_FALLBACK,
         "price_label": "Adj. Close (USD)",
         "unit_label": "Shares",
+        "allow_fractional": True,
         "market_calendar": "NASDAQ (252d)",
         "trading_days_per_year": 252,
         "risk_level": "High",
@@ -149,20 +158,21 @@ SEED_ASSETS = [
     # 3. GOLD
     {
         "symbol": "GOLD_SGB",
-        "name": "Sovereign Gold / 24K Bullion",
+        "name": "24K Gold Bullion / SGB Benchmark",
         "category": "Gold",
         "current_price": 7250.00,
         "currency": "INR",
         "fx_rate_to_inr": 1.0,
         "price_label": "Benchmark Price (/g)",
         "unit_label": "Grams",
+        "allow_fractional": True,
         "market_calendar": "Bullion/MCX (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Low",
-        "description": "24K physical gold benchmark priced per gram. Acts as a traditional crisis hedge, currency-depreciation shield, and low-correlation portfolio stabilizer.",
-        "market_cap_or_aum": "Sovereign Guaranteed",
+        "description": "24K physical gold benchmark priced per gram in INR. Derived from international COMEX gold futures converted via USD/INR when live.",
+        "market_cap_or_aum": "Global Bullion",
         "expense_or_pe": "Coupon: 2.50% p.a.",
-        "asset_metadata": {"purity": "999.9 (24 Karat)", "pricing_unit": "INR per 1 Gram", "benchmark": "IBJA 24K Gold", "sovereign_coupon": "2.5% Semi-Annual"},
+        "asset_metadata": {"purity": "999.9 (24 Karat)", "pricing_unit": "INR per 1 Gram", "benchmark": "COMEX × USD/INR", "sovereign_coupon": "2.5% Semi-Annual"},
         "base_annual_return": 0.11,
         "base_annual_vol": 0.11,
     },
@@ -175,10 +185,11 @@ SEED_ASSETS = [
         "fx_rate_to_inr": 1.0,
         "price_label": "ETF Market Price",
         "unit_label": "ETF Units",
+        "allow_fractional": False,
         "market_calendar": "NSE ETF (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Low",
-        "description": "Exchange-traded gold fund offering dematerialized liquidity and fractional tracking of physical 995-purity spot gold.",
+        "description": "Exchange-traded gold fund offering dematerialized liquidity and whole-unit ETF tracking of physical spot gold.",
         "market_cap_or_aum": "₹14,200 Cr AUM",
         "expense_or_pe": "Expense: 0.52%",
         "asset_metadata": {"underlying": "Physical Gold (0.01g/unit)", "expense_ratio": "0.52%", "tracking_error": "0.18%", "exchange": "NSE"},
@@ -186,66 +197,69 @@ SEED_ASSETS = [
         "base_annual_vol": 0.115,
     },
 
-    # 4. MUTUAL FUNDS
+    # 4. MUTUAL FUNDS (AMFI NAV, fractional units)
     {
         "symbol": "NIFTY50_INDEX",
-        "name": "Nifty 50 Index Mutual Fund",
+        "name": "UTI Nifty 50 Index Fund (Direct)",
         "category": "Mutual Funds",
-        "current_price": 245.50,
+        "current_price": 182.42,
         "currency": "INR",
         "fx_rate_to_inr": 1.0,
         "price_label": "NAV",
         "unit_label": "MF Units",
+        "allow_fractional": True,
         "market_calendar": "AMFI NAV (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Moderate",
-        "description": "Passive index fund replicating the benchmark Nifty 50 TRI across India's top 50 blue-chip companies. Priced via daily End-of-Day NAV.",
+        "description": "Passive index mutual fund replicating Nifty 50 TRI across India's top 50 blue-chip companies. Priced via daily AMFI NAV.",
         "market_cap_or_aum": "₹28,500 Cr AUM",
         "expense_or_pe": "TER: 0.15%",
-        "asset_metadata": {"fund_category": "Large-Cap Index", "expense_ratio": "0.15%", "exit_load": "Nil", "benchmark": "NIFTY 50 TRI"},
+        "asset_metadata": {"fund_category": "Large-Cap Index", "expense_ratio": "0.15%", "exit_load": "Nil", "amfi_scheme": "120716"},
         "base_annual_return": 0.145,
         "base_annual_vol": 0.15,
     },
     {
         "symbol": "PARAG_PARIKH_FLEXI",
-        "name": "Parag Parikh Flexi Cap Fund",
+        "name": "Parag Parikh Flexi Cap Fund (Direct)",
         "category": "Mutual Funds",
-        "current_price": 78.40,
+        "current_price": 97.44,
         "currency": "INR",
         "fx_rate_to_inr": 1.0,
         "price_label": "NAV",
         "unit_label": "MF Units",
+        "allow_fractional": True,
         "market_calendar": "AMFI NAV (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Moderate",
         "description": "Value-oriented flexi-cap mutual fund allocating across Indian large/mid-cap equities and select global technology stocks.",
         "market_cap_or_aum": "₹65,000 Cr AUM",
         "expense_or_pe": "TER: 0.65%",
-        "asset_metadata": {"fund_category": "Flexi-Cap Value", "expense_ratio": "0.65%", "exit_load": "2% (<365 days)", "benchmark": "NIFTY 500 TRI"},
+        "asset_metadata": {"fund_category": "Flexi-Cap Value", "expense_ratio": "0.65%", "exit_load": "2% (<365 days)", "amfi_scheme": "122639"},
         "base_annual_return": 0.175,
         "base_annual_vol": 0.16,
     },
     {
         "symbol": "HDFC_MIDCAP",
-        "name": "HDFC Mid-Cap Opportunities Fund",
+        "name": "HDFC Mid-Cap Fund (Direct)",
         "category": "Mutual Funds",
-        "current_price": 164.20,
+        "current_price": 233.62,
         "currency": "INR",
         "fx_rate_to_inr": 1.0,
         "price_label": "NAV",
         "unit_label": "MF Units",
+        "allow_fractional": True,
         "market_calendar": "AMFI NAV (252d)",
         "trading_days_per_year": 252,
         "risk_level": "High",
         "description": "Actively managed mid-cap equity mutual fund focused on emerging industrial, financial, and healthcare leaders.",
         "market_cap_or_aum": "₹62,000 Cr AUM",
         "expense_or_pe": "TER: 0.78%",
-        "asset_metadata": {"fund_category": "Mid-Cap Equity", "expense_ratio": "0.78%", "exit_load": "1% (<365 days)", "benchmark": "NIFTY Midcap 150 TRI"},
+        "asset_metadata": {"fund_category": "Mid-Cap Equity", "expense_ratio": "0.78%", "exit_load": "1% (<365 days)", "amfi_scheme": "118989"},
         "base_annual_return": 0.22,
         "base_annual_vol": 0.21,
     },
 
-    # 5. FOREX / CURRENCY PAIRS
+    # 5. FOREX / CURRENCY PAIRS (260d)
     {
         "symbol": "USDINR",
         "name": "US Dollar / Indian Rupee",
@@ -255,10 +269,11 @@ SEED_ASSETS = [
         "fx_rate_to_inr": 1.0,
         "price_label": "Exchange Rate",
         "unit_label": "USD",
+        "allow_fractional": True,
         "market_calendar": "Forex 24x5 (260d)",
         "trading_days_per_year": 260,
         "risk_level": "Low",
-        "description": "Spot exchange rate representing 1 US Dollar in Indian Rupees. Useful for currency diversification and macro hedging.",
+        "description": "Spot exchange rate representing 1 US Dollar in Indian Rupees. Used for currency hedging and USD asset conversion.",
         "market_cap_or_aum": "Global Sovereign FX",
         "expense_or_pe": "Spread: 2 Pips",
         "asset_metadata": {"base_ccy": "USD", "quote_ccy": "INR", "pip_size": "0.01 INR", "rate_differential": "+2.25%"},
@@ -274,6 +289,7 @@ SEED_ASSETS = [
         "fx_rate_to_inr": 1.0,
         "price_label": "Exchange Rate",
         "unit_label": "EUR",
+        "allow_fractional": True,
         "market_calendar": "Forex 24x5 (260d)",
         "trading_days_per_year": 260,
         "risk_level": "Low",
@@ -290,9 +306,10 @@ SEED_ASSETS = [
         "category": "Forex",
         "current_price": 1.2750,
         "currency": "USD",
-        "fx_rate_to_inr": USD_TO_INR_BENCHMARK,
+        "fx_rate_to_inr": USD_TO_INR_FALLBACK,
         "price_label": "Exchange Rate",
         "unit_label": "GBP",
+        "allow_fractional": True,
         "market_calendar": "Forex 24x5 (260d)",
         "trading_days_per_year": 260,
         "risk_level": "Low",
@@ -304,16 +321,17 @@ SEED_ASSETS = [
         "base_annual_vol": 0.075,
     },
 
-    # 6. CRYPTOCURRENCIES
+    # 6. CRYPTOCURRENCIES (365d 24/7, fractional units)
     {
         "symbol": "BTC",
         "name": "Bitcoin (BTC)",
         "category": "Cryptocurrencies",
         "current_price": 69480.00,
         "currency": "USD",
-        "fx_rate_to_inr": USD_TO_INR_BENCHMARK,
+        "fx_rate_to_inr": USD_TO_INR_FALLBACK,
         "price_label": "Spot Price (USD)",
         "unit_label": "BTC",
+        "allow_fractional": True,
         "market_calendar": "Crypto 24/7 (365d)",
         "trading_days_per_year": 365,
         "risk_level": "Very High",
@@ -330,9 +348,10 @@ SEED_ASSETS = [
         "category": "Cryptocurrencies",
         "current_price": 3385.00,
         "currency": "USD",
-        "fx_rate_to_inr": USD_TO_INR_BENCHMARK,
+        "fx_rate_to_inr": USD_TO_INR_FALLBACK,
         "price_label": "Spot Price (USD)",
         "unit_label": "ETH",
+        "allow_fractional": True,
         "market_calendar": "Crypto 24/7 (365d)",
         "trading_days_per_year": 365,
         "risk_level": "Very High",
@@ -349,9 +368,10 @@ SEED_ASSETS = [
         "category": "Cryptocurrencies",
         "current_price": 172.20,
         "currency": "USD",
-        "fx_rate_to_inr": USD_TO_INR_BENCHMARK,
+        "fx_rate_to_inr": USD_TO_INR_FALLBACK,
         "price_label": "Spot Price (USD)",
         "unit_label": "SOL",
+        "allow_fractional": True,
         "market_calendar": "Crypto 24/7 (365d)",
         "trading_days_per_year": 365,
         "risk_level": "Very High",
@@ -372,9 +392,10 @@ def generate_historical_prices_for_asset(
     """
     Generates reproducible geometric Brownian motion daily prices calibrated to
     the asset's native market calendar (252d stocks/gold/MF, 260d forex, 365d crypto).
+    Tagged explicitly with data_source = 'synthetic'.
     """
     if end_date is None:
-        end_date = datetime(2026, 12, 2)
+        end_date = datetime.now()
 
     trading_days = asset_info.get("trading_days_per_year", 252)
     np.random.seed(abs(hash(asset_info["symbol"] + "_v2")) % (2**32))
@@ -398,7 +419,7 @@ def generate_historical_prices_for_asset(
 
     date_list.reverse()
 
-    decimals = 4 if asset_info["current_price"] < 5 else 2
+    decimals = 4 if asset_info["current_price"] < 10 else 2
     history_records = []
     prev_p = prices[0]
     for i in range(trading_days):
@@ -408,7 +429,8 @@ def generate_historical_prices_for_asset(
             "symbol": asset_info["symbol"],
             "date": date_list[i],
             "close_price": p,
-            "daily_return": d_ret
+            "daily_return": d_ret,
+            "data_source": "synthetic",
         })
         prev_p = p
 
@@ -416,56 +438,100 @@ def generate_historical_prices_for_asset(
 
 
 def ensure_schema_upgraded(engine):
-    """Safely inspects SQLite columns on assets table; upgrades schema if running over v1 DB."""
+    """Safely checks SQLite columns on assets & historical_prices and upgrades schema if needed."""
     with engine.connect() as conn:
-        res = conn.execute(text("PRAGMA table_info(assets)")).fetchall()
-        existing_cols = {row[1] for row in res}
-        needed_cols = {"fx_rate_to_inr", "price_label", "unit_label", "market_calendar", "trading_days_per_year", "asset_metadata", "data_source_label"}
-        if existing_cols and not needed_cols.issubset(existing_cols):
-            print("Upgrading SQLite asset schema to multi-asset v2...")
+        res_assets = conn.execute(text("PRAGMA table_info(assets)")).fetchall()
+        existing_asset_cols = {row[1] for row in res_assets}
+        needed_asset_cols = {"allow_fractional", "data_source", "source_provider"}
+
+        res_hp = conn.execute(text("PRAGMA table_info(historical_prices)")).fetchall()
+        existing_hp_cols = {row[1] for row in res_hp}
+
+        if (existing_asset_cols and not needed_asset_cols.issubset(existing_asset_cols)) or (
+            existing_hp_cols and "data_source" not in existing_hp_cols
+        ):
+            print("Upgrading SQLite schema for data_source & fractional unit rules...")
             conn.execute(text("DROP TABLE IF EXISTS historical_prices"))
             conn.execute(text("DROP TABLE IF EXISTS assets"))
             conn.commit()
 
 
-def seed_database_if_empty(db: Session):
+def _populate_assets(db: Session, force_refresh: bool = False, force_synthetic: bool = False) -> Dict[str, str]:
     """
-    Populates all 6 asset classes with native market calendars & calibrated NumPy metrics.
-    Also refreshes assets if old 'Stocks' / 'Currencies' categories are detected.
+    Populates or refreshes all 18 assets across 6 asset classes.
+    Tries real sources first (yfinance, mfapi.in, CoinGecko) unless force_synthetic=True.
+    Returns summary dict of {symbol: data_source}.
     """
-    existing = db.query(Asset).all()
-    categories_present = {a.category for a in existing}
-    required_categories = {"Indian Stocks", "US Stocks", "Gold", "Mutual Funds", "Forex", "Cryptocurrencies"}
+    use_offline = force_synthetic or (os.getenv("ASSETRA_OFFLINE_SEED") == "1")
 
-    if len(existing) > 0 and required_categories.issubset(categories_present):
-        return
-
-    if len(existing) > 0:
-        print("Re-seeding assets for full 6-asset-class support...")
+    if force_refresh:
         db.query(HistoricalPrice).delete()
         db.query(Asset).delete()
         db.commit()
 
-    print("Seeding database with 6 multi-asset classes...")
+    # Step 1: Fetch USDINR first to get live spot FX rate for USD-quoted assets
+    live_usdinr_spot = USD_TO_INR_FALLBACK
+    prefetched_histories = {}
+
+    if not use_offline:
+        usdinr_res = fetch_real_asset_history("USDINR")
+        if usdinr_res is not None:
+            hist, prov = usdinr_res
+            prefetched_histories["USDINR"] = (hist, prov)
+            live_usdinr_spot = float(hist[-1]["close_price"])
+
     all_history_objects = []
+    source_summary: Dict[str, str] = {}
 
     for asset_dict in SEED_ASSETS:
-        history = generate_historical_prices_for_asset(asset_dict)
+        sym = asset_dict["symbol"]
+        history = None
+        data_source = "synthetic"
+        source_provider = "Synthetic GBM"
+
+        if not use_offline:
+            if sym in prefetched_histories:
+                history, source_provider = prefetched_histories[sym]
+                data_source = "real"
+            else:
+                real_res = fetch_real_asset_history(sym)
+                if real_res is not None:
+                    history, source_provider = real_res
+                    data_source = "real"
+
+        if history is None:
+            history = generate_historical_prices_for_asset(asset_dict)
+            data_source = "synthetic"
+            source_provider = "Synthetic GBM"
+
         price_list = [h["close_price"] for h in history]
         trading_days = asset_dict.get("trading_days_per_year", 252)
         metrics = compute_asset_metrics(price_list, trading_days_per_year=trading_days)
+        latest_price = float(history[-1]["close_price"])
+        chg_24h = (
+            round(((history[-1]["close_price"] - history[-2]["close_price"]) / max(history[-2]["close_price"], 1e-8)) * 100.0, 2)
+            if len(history) > 1
+            else 0.0
+        )
 
-        chg_24h = round(((history[-1]["close_price"] - history[-2]["close_price"]) / max(history[-2]["close_price"], 1e-8)) * 100.0, 2) if len(history) > 1 else 0.0
+        fx_rate = 1.0 if asset_dict["currency"] == "INR" else live_usdinr_spot
+        is_sim = (data_source != "real")
+        data_label = (
+            f"Live Market Data ({source_provider})"
+            if data_source == "real"
+            else "Demo data (Synthetic Educational Dataset)"
+        )
 
         asset_obj = Asset(
-            symbol=asset_dict["symbol"],
+            symbol=sym,
             name=asset_dict["name"],
             category=asset_dict["category"],
-            current_price=asset_dict["current_price"],
+            current_price=latest_price,
             currency=asset_dict["currency"],
-            fx_rate_to_inr=asset_dict.get("fx_rate_to_inr", 1.0),
+            fx_rate_to_inr=fx_rate,
             price_label=asset_dict.get("price_label", "Market Price"),
             unit_label=asset_dict.get("unit_label", "Shares"),
+            allow_fractional=asset_dict.get("allow_fractional", True),
             market_calendar=asset_dict.get("market_calendar", "NSE/BSE (252d)"),
             trading_days_per_year=trading_days,
             risk_level=asset_dict["risk_level"],
@@ -478,27 +544,48 @@ def seed_database_if_empty(db: Session):
             market_cap_or_aum=asset_dict.get("market_cap_or_aum"),
             expense_or_pe=asset_dict.get("expense_or_pe"),
             asset_metadata=json.dumps(asset_dict.get("asset_metadata", {})),
-            data_source_label="Synthetic / Demo Educational Dataset",
-            is_simulated=True
+            data_source=data_source,
+            source_provider=source_provider,
+            data_source_label=data_label,
+            is_simulated=is_sim,
         )
         db.add(asset_obj)
+        source_summary[sym] = data_source
 
         for h in history:
-            all_history_objects.append(HistoricalPrice(
-                symbol=asset_dict["symbol"],
-                date=h["date"],
-                close_price=h["close_price"],
-                daily_return=h["daily_return"]
-            ))
+            all_history_objects.append(
+                HistoricalPrice(
+                    symbol=sym,
+                    date=h["date"],
+                    close_price=h["close_price"],
+                    daily_return=h["daily_return"],
+                    data_source=h.get("data_source", data_source),
+                )
+            )
 
     db.commit()
     db.bulk_save_objects(all_history_objects)
     db.commit()
-    print(f"Multi-asset seeding complete: {len(SEED_ASSETS)} assets across 6 asset classes, {len(all_history_objects)} price records.")
+    print(f"Database populated: {len(SEED_ASSETS)} assets, {len(all_history_objects)} price records.")
+    return source_summary
+
+
+def seed_database_if_empty(db: Session, force_synthetic: bool = False):
+    existing = db.query(Asset).all()
+    categories_present = {a.category for a in existing}
+    required_categories = {"Indian Stocks", "US Stocks", "Gold", "Mutual Funds", "Forex", "Cryptocurrencies"}
+
+    if len(existing) > 0 and required_categories.issubset(categories_present):
+        return
+
+    _populate_assets(db, force_refresh=(len(existing) > 0), force_synthetic=force_synthetic)
+
+
+def refresh_all_market_data(db: Session) -> Dict[str, str]:
+    return _populate_assets(db, force_refresh=True, force_synthetic=False)
 
 
 def ensure_default_portfolio(db: Session):
-    """Creates a baseline multi-asset portfolio spanning all 6 asset classes if none exists."""
     if db.query(VirtualPortfolio).count() > 0:
         return
 
@@ -506,16 +593,19 @@ def ensure_default_portfolio(db: Session):
     from .services.quant_engine import compute_portfolio_simulation
 
     items_spec = [
-        {"symbol": "RELIANCE", "weight_pct": 20.0},        # Indian Stock
-        {"symbol": "AAPL", "weight_pct": 20.0},            # US Stock
-        {"symbol": "NIFTY50_INDEX", "weight_pct": 20.0},   # Mutual Fund
-        {"symbol": "GOLD_SGB", "weight_pct": 20.0},        # Gold
-        {"symbol": "USDINR", "weight_pct": 10.0},          # Forex
-        {"symbol": "BTC", "weight_pct": 10.0},             # Crypto
+        {"symbol": "RELIANCE", "weight_pct": 20.0},
+        {"symbol": "AAPL", "weight_pct": 20.0},
+        {"symbol": "NIFTY50_INDEX", "weight_pct": 20.0},
+        {"symbol": "GOLD_SGB", "weight_pct": 20.0},
+        {"symbol": "USDINR", "weight_pct": 10.0},
+        {"symbol": "BTC", "weight_pct": 10.0},
     ]
     symbols = [it["symbol"] for it in items_spec]
     weights_dict = {it["symbol"]: it["weight_pct"] for it in items_spec}
     initial_amount = 100000.0
+
+    db_assets = {a.symbol: a for a in db.query(Asset).filter(Asset.symbol.in_(symbols)).all()}
+    allow_frac_map = {s: db_assets[s].allow_fractional for s in symbols if s in db_assets}
 
     dates, mat, ann_days = get_asset_prices_data(symbols, db, base_currency="INR")
     sim_res = compute_portfolio_simulation(
@@ -524,7 +614,8 @@ def ensure_default_portfolio(db: Session):
         prices_matrix=mat,
         weights_dict=weights_dict,
         initial_amount=initial_amount,
-        annualization_days=ann_days
+        annualization_days=ann_days,
+        allow_fractional_map=allow_frac_map,
     )
     m = sim_res["metrics"]
 
@@ -539,23 +630,24 @@ def ensure_default_portfolio(db: Session):
         max_drawdown=m["max_drawdown"],
         var_95=m["var_95"],
         diversification_score=m["diversification_score"],
-        risk_category=m["risk_category"]
+        risk_category=m["risk_category"],
     )
     db.add(default_p)
     db.flush()
 
-    db_assets = {a.symbol: a for a in db.query(Asset).filter(Asset.symbol.in_(symbols)).all()}
     for it in items_spec:
         sym = it["symbol"]
         asset = db_assets[sym]
         price_in_inr = asset.current_price * asset.fx_rate_to_inr
         alloc_amt = (it["weight_pct"] / 100.0) * initial_amount
-        units = alloc_amt / max(price_in_inr, 1e-8)
-        db.add(PortfolioItem(
-            portfolio_id=default_p.id,
-            symbol=sym,
-            weight_pct=it["weight_pct"],
-            allocated_amount=round(alloc_amt, 2),
-            units=round(units, 6)
-        ))
+        ur = compute_units_and_residual(alloc_amt, price_in_inr, allow_fractional=asset.allow_fractional)
+        db.add(
+            PortfolioItem(
+                portfolio_id=default_p.id,
+                symbol=sym,
+                weight_pct=it["weight_pct"],
+                allocated_amount=round(alloc_amt, 2),
+                units=round(ur["units"], 6),
+            )
+        )
     db.commit()

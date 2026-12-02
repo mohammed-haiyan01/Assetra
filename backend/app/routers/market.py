@@ -21,6 +21,7 @@ def get_market_overview(db: Session = Depends(get_db)):
             "currency": a.currency,
             "price_in_inr": round(float(a.current_price * a.fx_rate_to_inr), 2),
             "price_label": a.price_label,
+            "data_source": a.data_source or "synthetic",
             "change_24h_pct": a.change_24h_pct,
             "risk_level": a.risk_level
         }
@@ -36,6 +37,7 @@ def get_market_overview(db: Session = Depends(get_db)):
             "currency": a.currency,
             "price_in_inr": round(float(a.current_price * a.fx_rate_to_inr), 2),
             "price_label": a.price_label,
+            "data_source": a.data_source or "synthetic",
             "change_24h_pct": a.change_24h_pct,
             "risk_level": a.risk_level
         }
@@ -63,12 +65,17 @@ def get_market_overview(db: Session = Depends(get_db)):
         for cat, data in cat_stats.items()
     ]
 
+    real_count = sum(1 for a in assets if (a.data_source or "synthetic") == "real")
+    synthetic_count = len(assets) - real_count
+
     return {
         "total_tracked_assets": len(assets),
+        "real_data_assets": real_count,
+        "synthetic_data_assets": synthetic_count,
         "top_gainers": top_gainers,
         "top_losers": top_losers,
         "category_summary": category_summary,
         "market_sentiment_index": 62,
         "market_sentiment_label": "Constructive Multi-Asset Risk Appetite",
-        "data_notice": "All prices, NAVs, and exchange rates are Synthetic / Demo Educational Datasets."
+        "data_notice": f"{real_count} live market series (yfinance/AMFI) and {synthetic_count} synthetic demo series."
     }

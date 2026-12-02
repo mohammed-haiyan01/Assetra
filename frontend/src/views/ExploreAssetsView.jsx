@@ -18,6 +18,7 @@ import {
   ResponsiveContainer
 } from 'recharts';
 import RiskBadge from '../components/RiskBadge';
+import DataSourceBadge from '../components/DataSourceBadge';
 import { api } from '../services/api';
 import { formatNativeAssetPrice, formatMoney } from '../utils/formatters';
 
@@ -65,9 +66,10 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-slate-100">Multi-Asset Information Hub</h2>
-            <span className="text-[10px] font-mono bg-amber-500/10 text-amber-300 border border-amber-500/25 px-2 py-0.5 rounded-full">
-              Synthetic / Demo Datasets
-            </span>
+            <DataSourceBadge
+              dataSource={(assets || []).some((a) => a.data_source === 'synthetic') ? 'synthetic' : 'real'}
+              provider="yfinance + AMFI mfapi.in"
+            />
           </div>
           <p className="text-xs text-slate-400 mt-1">
             Explore 18 assets across 6 asset classes with native currencies, market calendars, and asset-specific metrics.
@@ -131,6 +133,7 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
                       <span className="text-[10px] font-mono uppercase bg-slate-800/80 text-slate-300 px-2 py-0.5 rounded">
                         {asset.category}
                       </span>
+                      <DataSourceBadge dataSource={asset.data_source} provider={asset.source_provider} compact />
                     </div>
                     <h3 className="text-xs font-medium text-slate-300 mt-1 line-clamp-1">{asset.name}</h3>
                   </div>
@@ -226,10 +229,7 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
                   <span className="text-xs font-mono text-slate-300 bg-slate-800 px-2 py-0.5 rounded">
                     {selectedAssetDetail.category}
                   </span>
-                  <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <Database className="w-3 h-3" />
-                    {selectedAssetDetail.data_source_label}
-                  </span>
+                  <DataSourceBadge dataSource={selectedAssetDetail.data_source} provider={selectedAssetDetail.source_provider} />
                 </div>
                 <h3 className="text-sm text-slate-300 mt-1">{selectedAssetDetail.name}</h3>
               </div>
