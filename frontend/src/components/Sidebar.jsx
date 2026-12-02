@@ -1,0 +1,224 @@
+import React from 'react';
+import {
+  LayoutDashboard,
+  Compass,
+  Sliders,
+  ShieldCheck,
+  GitCompare,
+  Bot,
+  BookOpen,
+  Settings,
+  TrendingUp,
+  Sparkles,
+  PanelLeftClose,
+  PanelLeftOpen,
+  X
+} from 'lucide-react';
+
+export const NAV_ITEMS = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'assets', label: 'Explore Assets', icon: Compass },
+  { id: 'simulator', label: 'Portfolio Simulator', icon: Sliders },
+  { id: 'risk', label: 'Risk Analysis', icon: ShieldCheck },
+  { id: 'scenarios', label: 'Scenario Comparison', icon: GitCompare },
+  { id: 'assistant', label: 'AI Assistant', icon: Bot, badge: 'AI' },
+  { id: 'learning', label: 'Financial Learning', icon: BookOpen },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
+
+export default function Sidebar({
+  activeTab,
+  setActiveTab,
+  isCollapsed,
+  setIsCollapsed,
+  mobileOpen,
+  setMobileOpen
+}) {
+  const handleSelect = (id) => {
+    setActiveTab(id);
+    if (setMobileOpen) setMobileOpen(false);
+  };
+
+  const renderSidebarContent = (mobileMode = false) => {
+    const collapsed = !mobileMode && isCollapsed;
+
+    return (
+      <div className="flex flex-col justify-between h-full">
+        <div>
+          {/* Brand Header */}
+          <div className={`h-16 flex items-center border-b border-slate-800/80 ${collapsed ? 'justify-center px-2' : 'justify-between px-4'}`}>
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-500 to-cyan-500 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-emerald-500/20 shrink-0">
+                <TrendingUp className="w-5 h-5 text-slate-950 stroke-[2.5]" />
+              </div>
+              {!collapsed && (
+                <div className="truncate">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-extrabold text-base tracking-tight bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
+                      ASSETRA
+                    </span>
+                    <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded">
+                      v2.0
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 font-medium tracking-wide uppercase truncate">
+                    Multi-Asset Analytics
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {mobileMode ? (
+              <button
+                onClick={() => setMobileOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            ) : (
+              !collapsed && (
+                <button
+                  onClick={() => setIsCollapsed(true)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors"
+                  title="Collapse sidebar"
+                  aria-label="Collapse sidebar"
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </button>
+              )
+            )}
+          </div>
+
+          {/* Expand button when collapsed */}
+          {collapsed && (
+            <div className="flex justify-center pt-3 pb-1">
+              <button
+                onClick={() => setIsCollapsed(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-emerald-400 hover:bg-slate-800/80 border border-transparent hover:border-slate-700/80 transition-all"
+                title="Expand sidebar"
+                aria-label="Expand sidebar"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Navigation Links */}
+          <nav className={`p-3 space-y-1.5 ${collapsed ? 'mt-1' : 'mt-2'}`} aria-label="Main navigation">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <div key={item.id} className="relative group">
+                  <button
+                    onClick={() => handleSelect(item.id)}
+                    aria-label={item.label}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`w-full flex items-center ${collapsed ? 'justify-center px-2 py-2.5' : 'justify-between px-3.5 py-2.5'} rounded-xl text-sm font-medium transition-all relative ${
+                      isActive
+                        ? 'bg-gradient-to-r from-emerald-500/20 to-cyan-500/10 text-emerald-400 border border-emerald-500/30 shadow-sm'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 border border-transparent'
+                    }`}
+                  >
+                    {isActive && (
+                      <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-emerald-400" />
+                    )}
+                    <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3 min-w-0'}`}>
+                      <Icon className={`w-[18px] h-[18px] shrink-0 ${isActive ? 'text-emerald-400' : 'text-slate-400 group-hover:text-slate-200'}`} />
+                      {!collapsed && <span className="truncate text-[13px]">{item.label}</span>}
+                    </div>
+                    {!collapsed && item.badge && (
+                      <span className="flex items-center gap-1 text-[10px] font-semibold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 px-1.5 py-0.5 rounded-md font-mono shrink-0">
+                        <Sparkles className="w-2.5 h-2.5" />
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Custom floating tooltip in collapsed mode */}
+                  {collapsed && (
+                    <div
+                      role="tooltip"
+                      className="pointer-events-none opacity-0 group-hover:opacity-100 translate-x-1 group-hover:translate-x-0 transition-all duration-150 fixed left-[82px] -mt-9 z-50 px-3 py-1.5 rounded-lg bg-slate-900 text-slate-100 text-xs font-medium border border-slate-700 shadow-xl whitespace-nowrap flex items-center gap-2"
+                    >
+                      <span>{item.label}</span>
+                      {item.badge && (
+                        <span className="text-[10px] font-mono text-cyan-400 bg-cyan-500/15 px-1.5 py-0.2 rounded">
+                          {item.badge}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Educational Mode Footer Card */}
+        {collapsed ? (
+          <div className="p-3 flex justify-center border-t border-slate-800/60">
+            <div
+              className="w-9 h-9 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-center"
+              title="Synthetic Demo Sandbox Active"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+            </div>
+          </div>
+        ) : (
+          <div className="p-3.5 m-3 rounded-2xl bg-slate-950/70 border border-slate-800/90 text-xs">
+            <div className="flex items-center justify-between text-slate-400 mb-1.5">
+              <span className="font-semibold text-slate-300">Sandbox Mode</span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-emerald-400 font-medium">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                Active
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              6 asset classes • Synthetic demo data. No real funds or trades.
+            </p>
+            <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500 font-mono">
+              <span>LEARN • ANALYZE</span>
+              <span>SIMULATE</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {/* Desktop Sticky/Fixed Sidebar */}
+      <aside
+        data-testid="desktop-sidebar"
+        className={`hidden lg:flex flex-col bg-navy-900/95 backdrop-blur-md border-r border-slate-800/80 shrink-0 select-none z-30 transition-all duration-200 ${
+          isCollapsed ? 'w-[76px]' : 'w-64'
+        }`}
+      >
+        {renderSidebarContent(false)}
+      </aside>
+
+      {/* Mobile Slide-Out Drawer */}
+      <div
+        className={`fixed inset-0 z-50 lg:hidden transition-opacity duration-200 ${
+          mobileOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+          onClick={() => setMobileOpen(false)}
+        />
+        <aside
+          data-testid="mobile-sidebar"
+          className={`fixed inset-y-0 left-0 w-64 bg-navy-900 border-r border-slate-800 shadow-2xl transform transition-transform duration-200 ${
+            mobileOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {renderSidebarContent(true)}
+        </aside>
+      </div>
+    </>
+  );
+}

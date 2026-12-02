@@ -1,0 +1,169 @@
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime
+
+class HistoricalPricePoint(BaseModel):
+    date: str
+    close_price: float
+    daily_return: float = 0.0
+
+class AssetBase(BaseModel):
+    symbol: str
+    name: str
+    category: str
+    current_price: float
+    currency: str = "INR"
+    fx_rate_to_inr: float = 1.0
+    price_in_inr: float = 0.0
+    price_label: str = "Market Price"
+    unit_label: str = "Shares"
+    market_calendar: str = "NSE/BSE (252d)"
+    trading_days_per_year: int = 252
+    risk_level: str
+    description: str
+    volatility_1y: float
+    cagr_3y: float
+    sharpe_ratio: float
+    max_drawdown: float
+    change_24h_pct: float = 0.0
+    market_cap_or_aum: Optional[str] = None
+    expense_or_pe: Optional[str] = None
+    asset_metadata: Dict[str, Any] = {}
+    data_source_label: str = "Synthetic / Demo Educational Dataset"
+    is_simulated: bool = True
+
+class AssetResponse(AssetBase):
+    id: int
+
+    class Config:
+        from_attributes = True
+
+class AssetDetailResponse(AssetResponse):
+    historical_prices: List[HistoricalPricePoint] = []
+
+class PortfolioAllocationItem(BaseModel):
+    symbol: str
+    weight_pct: float = Field(..., ge=0.0, le=100.0, description="Allocation percentage between 0 and 100")
+
+class PortfolioSimulationRequest(BaseModel):
+    name: str = "My Multi-Asset Virtual Portfolio"
+    description: Optional[str] = ""
+    initial_amount: float = Field(10000.0, gt=0, description="Virtual investment capital in base currency")
+    currency: str = "INR"
+    items: List[PortfolioAllocationItem]
+
+class PortfolioItemDetail(BaseModel):
+    symbol: str
+    name: str
+    category: str
+    weight_pct: float
+    allocated_amount: float
+    native_price: float
+    native_currency: str
+    fx_rate_to_inr: float
+    price_in_base: float
+    unit_label: str
+    price_label: str
+    units: float
+    simulated_current_value: float = 0.0
+    profit_loss_amount: float = 0.0
+    profit_loss_pct: float = 0.0
+    risk_level: str
+
+class BacktestPoint(BaseModel):
+    date: str
+    portfolio_value: float
+    benchmark_value: float
+
+class PortfolioMetrics(BaseModel):
+    expected_cagr: float
+    annualized_volatility: float
+    sharpe_ratio: float
+    max_drawdown: float
+    var_95: float
+    diversification_score: float
+    risk_category: str
+    total_value: float
+    total_pnl_amount: float = 0.0
+    total_pnl_pct: float = 0.0
+    herfindahl_index: float
+
+class PortfolioSimulationResponse(BaseModel):
+    id: Optional[int] = None
+    name: str
+    description: Optional[str] = ""
+    initial_amount: float
+    currency: str
+    metrics: PortfolioMetrics
+    allocations: List[PortfolioItemDetail]
+    category_breakdown: Dict[str, float]
+    backtest_series: List[BacktestPoint]
+    ai_interpretation: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+class RiskAnalyzePortfolioRequest(BaseModel):
+    initial_amount: float = 10000.0
+    currency: str = "INR"
+    items: List[PortfolioAllocationItem]
+
+class AssetContribution(BaseModel):
+    symbol: str
+    name: str
+    category: str
+    weight_pct: float
+    risk_contribution_pct: float
+    volatility_individual: float
+    cagr_individual: float
+
+class CorrelationMatrixResponse(BaseModel):
+    symbols: List[str]
+    matrix: List[List[float]]
+
+class PortfolioRiskAnalysisResponse(BaseModel):
+    metrics: PortfolioMetrics
+    concentration_level: str
+    herfindahl_index: float
+    var_95_amount: float
+    asset_contributions: List[AssetContribution]
+    correlation_matrix: CorrelationMatrixResponse
+    risk_explanation: str
+
+class ScenarioCompareRequest(BaseModel):
+    title: str = "Portfolio Strategy Comparison"
+    portfolio_a_name: str = "Portfolio A (Balanced / Defensive)"
+    portfolio_a_amount: float = 10000.0
+    portfolio_a_items: List[PortfolioAllocationItem]
+    
+    portfolio_b_name: str = "Portfolio B (Growth / Aggressive)"
+    portfolio_b_amount: float = 10000.0
+    portfolio_b_items: List[PortfolioAllocationItem]
+
+class ScenarioCompareMetricDiff(BaseModel):
+    metric: str
+    label: str
+    portfolio_a_value: float
+    portfolio_b_value: float
+    difference: float
+    better_portfolio: Optional[str]
+    explanation: str
+
+class ScenarioCompareResponse(BaseModel):
+    title: str
+    portfolio_a: PortfolioSimulationResponse
+    portfolio_b: PortfolioSimulationResponse
+    metric_comparisons: List[ScenarioCompareMetricDiff]
+    performance_overlay: List[Dict[str, Any]]
+    comparative_analysis: str
+    educational_takeaways: List[str]
+
+class AIChatRequest(BaseModel):
+    question: str
+    portfolio_context: Optional[Dict[str, Any]] = None
+    scenario_context: Optional[Dict[str, Any]] = None
+    asset_context: Optional[str] = None
+
+class AIChatResponse(BaseModel):
+    answer: str
+    educational_concepts: List[str] = []
+    suggested_followups: List[str] = []
+    disclaimer: str = "Assetra is an educational simulator. Not financial advice. Historical simulations do not guarantee future returns."
