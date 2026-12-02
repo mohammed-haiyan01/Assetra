@@ -278,10 +278,10 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                    Historical {selectedAssetDetail.price_label} ({selectedAssetDetail.trading_days_per_year}d Synthetic Series)
+                    Historical {selectedAssetDetail.price_label} ({selectedAssetDetail.trading_days_per_year}d {selectedAssetDetail.data_source === 'real' ? 'Live Series' : 'Synthetic Demo Series'})
                   </h4>
                   <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-cyan-400" />
+                    <Calendar className="w-3.5 h-3.5 text-emerald-400" />
                     {selectedAssetDetail.market_calendar}
                   </span>
                 </div>
@@ -290,17 +290,17 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
                     <AreaChart data={selectedAssetDetail.historical_prices || []}>
                       <defs>
                         <linearGradient id="assetPriceGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4} />
-                          <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.0} />
+                          <stop offset="5%" stopColor="#10B981" stopOpacity={0.4} />
+                          <stop offset="95%" stopColor="#10B981" stopOpacity={0.0} />
                         </linearGradient>
                       </defs>
                       <XAxis dataKey="date" stroke="#475569" fontSize={10} tickLine={false} />
                       <YAxis stroke="#475569" fontSize={10} tickLine={false} domain={['auto', 'auto']} />
                       <Tooltip
-                        contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px' }}
+                        contentStyle={{ backgroundColor: '#0B1914', borderColor: '#1B3B2F', borderRadius: '8px' }}
                         formatter={(val) => [formatNativeAssetPrice(val, selectedAssetDetail.currency), selectedAssetDetail.price_label]}
                       />
-                      <Area type="monotone" dataKey="close_price" stroke="#06b6d4" strokeWidth={2} fillOpacity={1} fill="url(#assetPriceGrad)" />
+                      <Area type="monotone" dataKey="close_price" stroke="#10B981" strokeWidth={2} fillOpacity={1} fill="url(#assetPriceGrad)" />
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
@@ -349,9 +349,9 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
                   setSelectedAssetDetail(null);
                   onAskAI(`Explain the risk profile, calendar, and metrics of ${sym} (${selectedAssetDetail.category}).`, { asset: sym });
                 }}
-                className="flex items-center gap-1.5 text-xs text-cyan-400 hover:text-cyan-300 font-medium"
+                className="flex items-center gap-1.5 text-xs text-violet-400 hover:text-violet-300 font-medium"
               >
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4 text-[#7C3AED]" />
                 <span>Ask AI About {selectedAssetDetail.symbol}</span>
               </button>
 

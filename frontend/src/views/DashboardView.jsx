@@ -91,9 +91,9 @@ export default function DashboardView({
           </button>
           <button
             onClick={() => onAskAI(`Explain why my multi-asset portfolio is evaluated with ${metrics.annualized_volatility}% volatility and ${metrics.diversification_score}/100 diversification.`, { portfolio })}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors"
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#7C3AED]/15 hover:bg-[#7C3AED]/25 text-violet-200 text-xs font-medium border border-[#7C3AED]/40 transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+            <Sparkles className="w-3.5 h-3.5 text-violet-400" />
             <span>Explain with AI</span>
           </button>
         </div>
@@ -444,14 +444,14 @@ export default function DashboardView({
             })}
           </div>
 
-          <div className="mt-3 p-3 rounded-xl bg-gradient-to-r from-sky-950/40 to-indigo-950/40 border border-sky-800/40 flex items-center justify-between">
+          <div className="mt-3 p-3 rounded-xl bg-gradient-to-r from-[#7C3AED]/15 to-emerald-950/40 border border-[#7C3AED]/30 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />
+              <Sparkles className="w-4 h-4 text-violet-400 shrink-0" />
               <span className="text-xs text-slate-300 font-medium">Compare portfolios across all 6 asset classes</span>
             </div>
             <button
               onClick={() => onNavigate('scenarios')}
-              className="px-3 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-xs font-medium transition-colors shrink-0"
+              className="px-3 py-1 rounded-lg bg-[#7C3AED]/20 hover:bg-[#7C3AED]/30 text-violet-200 border border-[#7C3AED]/40 text-xs font-medium transition-colors shrink-0"
             >
               Launch Comparison
             </button>

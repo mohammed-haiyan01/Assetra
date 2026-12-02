@@ -4,46 +4,46 @@
 
 @layer base {
   body {
-    background-color: #080d1a;
+    background-color: #07110D;
     color: #f1f5f9;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 }
 
-/* Custom modern fin-tech scrollbar */
+/* Custom modern fin-tech dark green scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b1120;
+  background: #07110D;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: #1B3B2F;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #285243;
 }
 
 .glass-panel {
-  background: rgba(15, 23, 42, 0.75);
+  background: rgba(11, 25, 20, 0.82);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(16, 185, 129, 0.14);
 }
 
 .glass-card {
-  background: linear-gradient(135deg, rgba(21, 32, 59, 0.6) 0%, rgba(15, 23, 42, 0.8) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: linear-gradient(135deg, rgba(16, 36, 29, 0.78) 0%, rgba(11, 25, 20, 0.92) 100%);
+  border: 1px solid rgba(16, 185, 129, 0.12);
 }
 
 .glow-emerald {
-  box-shadow: 0 0 25px -5px rgba(16, 185, 129, 0.15);
+  box-shadow: 0 0 25px -5px rgba(16, 185, 129, 0.2);
 }
 
-.glow-blue {
-  box-shadow: 0 0 25px -5px rgba(59, 130, 246, 0.15);
+.glow-ai {
+  box-shadow: 0 0 25px -5px rgba(124, 58, 237, 0.25);
 }

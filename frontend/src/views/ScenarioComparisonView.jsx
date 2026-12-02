@@ -442,12 +442,12 @@ export default function ScenarioComparisonView({ allAssets, onAskAI }) {
           <div className="glass-card rounded-2xl p-5 border border-slate-800 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-purple-400" />
+                <Sparkles className="w-4 h-4 text-[#7C3AED]" />
                 <h3 className="text-sm font-semibold text-slate-200">AI Scenario Synthesis &amp; Educational Takeaways</h3>
               </div>
               <button
                 onClick={() => onAskAI(`Compare these two scenarios: ${portfolioAName} vs ${portfolioBName}. What are the risk trade-offs?`, { scenario: comparisonResult })}
-                className="text-xs text-cyan-400 hover:text-cyan-300 font-medium flex items-center gap-1"
+                className="text-xs text-violet-400 hover:text-violet-300 font-medium flex items-center gap-1"
               >
                 <span>Ask AI Follow-up</span>
                 <ArrowRight className="w-3.5 h-3.5" />

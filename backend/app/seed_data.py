@@ -158,7 +158,7 @@ SEED_ASSETS = [
     # 3. GOLD
     {
         "symbol": "GOLD_SGB",
-        "name": "24K Gold Bullion / SGB Benchmark",
+        "name": "Gold 24K (benchmark)",
         "category": "Gold",
         "current_price": 7250.00,
         "currency": "INR",
@@ -169,10 +169,15 @@ SEED_ASSETS = [
         "market_calendar": "Bullion/MCX (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Low",
-        "description": "24K physical gold benchmark priced per gram in INR. Derived from international COMEX gold futures converted via USD/INR when live.",
+        "description": "Gold 24K (benchmark) priced per gram in INR. Derived from gold price × USD/INR (COMEX GC=F × INR=X ÷ 31.1035 g/oz).",
         "market_cap_or_aum": "Global Bullion",
-        "expense_or_pe": "Coupon: 2.50% p.a.",
-        "asset_metadata": {"purity": "999.9 (24 Karat)", "pricing_unit": "INR per 1 Gram", "benchmark": "COMEX × USD/INR", "sovereign_coupon": "2.5% Semi-Annual"},
+        "expense_or_pe": "Derived: gold price × USD/INR",
+        "asset_metadata": {
+            "purity": "999.9 (24 Karat)",
+            "pricing_unit": "INR per 1 Gram",
+            "derivation": "Derived from gold price × USD/INR",
+            "benchmark": "COMEX × USD/INR"
+        },
         "base_annual_return": 0.11,
         "base_annual_vol": 0.11,
     },
@@ -576,6 +581,15 @@ def seed_database_if_empty(db: Session, force_synthetic: bool = False):
     required_categories = {"Indian Stocks", "US Stocks", "Gold", "Mutual Funds", "Forex", "Cryptocurrencies"}
 
     if len(existing) > 0 and required_categories.issubset(categories_present):
+        # Ensure GOLD_SGB metadata reflects renamed benchmark & derivation note
+        gold_sgb = db.query(Asset).filter(Asset.symbol == "GOLD_SGB").first()
+        gold_seed = next((a for a in SEED_ASSETS if a["symbol"] == "GOLD_SGB"), None)
+        if gold_sgb and gold_seed and gold_sgb.name != gold_seed["name"]:
+            gold_sgb.name = gold_seed["name"]
+            gold_sgb.description = gold_seed["description"]
+            gold_sgb.expense_or_pe = gold_seed["expense_or_pe"]
+            gold_sgb.asset_metadata = json.dumps(gold_seed["asset_metadata"])
+            db.commit()
         return
 
     _populate_assets(db, force_refresh=(len(existing) > 0), force_synthetic=force_synthetic)

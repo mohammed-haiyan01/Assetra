@@ -1,5 +1,7 @@
 node_modules/
 frontend/dist/
+frontend/test-results/
+frontend/test-screenshots/
 __pycache__/
 *.pyc
 *.pyo

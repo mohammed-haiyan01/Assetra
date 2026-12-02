@@ -111,9 +111,9 @@ export default function RiskAnalysisView({
 
           <button
             onClick={() => onAskAI(`Explain the multi-asset risk metrics of '${currentPortfolio?.name}': Volatility ${metrics.annualized_volatility}%, VaR ${metrics.var_95}%, HHI ${metrics.herfindahl_index}.`, { portfolio: currentPortfolio })}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-xs font-semibold transition-colors"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#7C3AED]/15 hover:bg-[#7C3AED]/25 text-violet-300 border border-[#7C3AED]/40 text-xs font-semibold transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5 text-violet-400" />
             <span>Ask AI to Interpret Risk</span>
           </button>
         </div>

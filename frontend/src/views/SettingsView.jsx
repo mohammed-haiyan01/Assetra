@@ -16,7 +16,8 @@ export default function SettingsView({
   onUpdateSettings,
   assets,
   savedSimulations,
-  onRefreshData
+  onRefreshData,
+  onRevokeConsent
 }) {
   const [refreshingLive, setRefreshingLive] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState('');
@@ -101,7 +102,7 @@ export default function SettingsView({
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
             <div className="flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-sky-400 mt-0.5 shrink-0" />
+              <ShieldCheck className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
               <div>
                 <span className="text-xs font-semibold text-slate-200 block">Show Top Educational Disclaimer Strip</span>
                 <span className="text-[11px] text-slate-400">
@@ -113,13 +114,33 @@ export default function SettingsView({
               onClick={() => onUpdateSettings({ ...settings, showBanner: !settings.showBanner })}
               className={`px-4 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                 settings.showBanner
-                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                   : 'bg-slate-800 text-slate-400 border border-slate-700'
               }`}
             >
               {settings.showBanner ? 'Visible' : 'Hidden'}
             </button>
           </div>
+
+          {onRevokeConsent && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-950/60 border border-slate-800">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
+                <div>
+                  <span className="text-xs font-semibold text-slate-200 block">Educational Advisory Consent</span>
+                  <span className="text-[11px] text-slate-400">
+                    Re-open the mandatory Educational &amp; Risk Advisory consent agreement screen
+                  </span>
+                </div>
+              </div>
+              <button
+                onClick={onRevokeConsent}
+                className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors"
+              >
+                Review Consent Gate
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

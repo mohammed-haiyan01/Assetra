@@ -308,9 +308,9 @@ export default function PortfolioSimulatorView({
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             onClick={() => onAskAI(`Analyze my multi-asset portfolio (${allocations.map((a) => `${a.symbol} ${a.weight}%`).join(', ')}). What are the diversification benefits and risks?`, { portfolio: simulationResult })}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#7C3AED]/15 hover:bg-[#7C3AED]/25 text-violet-200 text-xs font-medium border border-[#7C3AED]/40 transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+            <Sparkles className="w-3.5 h-3.5 text-violet-400" />
             <span>AI Risk Review</span>
           </button>
 

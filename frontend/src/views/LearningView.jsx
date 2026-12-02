@@ -231,9 +231,9 @@ export default function LearningView({ onAskAI, onNavigate }) {
 
             <button
               onClick={() => onAskAI(selectedGuide.question)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs font-medium transition-colors"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#7C3AED]/15 hover:bg-[#7C3AED]/25 text-violet-300 border border-[#7C3AED]/40 text-xs font-medium transition-colors"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 text-violet-400" />
               <span>Ask AI Tutor About {selectedGuide.name}</span>
             </button>
           </div>
@@ -243,7 +243,7 @@ export default function LearningView({ onAskAI, onNavigate }) {
       {/* Quantitative Formulas */}
       <div className="glass-card rounded-2xl p-6 border border-slate-800 space-y-4">
         <div className="flex items-center gap-2">
-          <Calculator className="w-5 h-5 text-cyan-400" />
+          <Calculator className="w-5 h-5 text-emerald-400" />
           <h3 className="text-base font-bold text-slate-100">Quantitative Formulas Used by Assetra</h3>
         </div>
 
@@ -251,7 +251,7 @@ export default function LearningView({ onAskAI, onNavigate }) {
           {FORMULAS.map((f) => (
             <div key={f.title} className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
               <span className="text-xs font-bold text-slate-200">{f.title}</span>
-              <div className="p-2 rounded bg-slate-900 border border-slate-800 font-mono text-xs text-cyan-300">
+              <div className="p-2 rounded bg-slate-900 border border-slate-800 font-mono text-xs text-emerald-300">
                 {f.formula}
               </div>
               <p className="text-[11px] text-slate-400">{f.explanation}</p>
@@ -263,7 +263,7 @@ export default function LearningView({ onAskAI, onNavigate }) {
       {/* Educational & Synthetic Data Disclaimer + Reused About Assetra Content */}
       <div className="glass-card rounded-2xl p-6 border border-slate-800 space-y-3">
         <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-cyan-400" />
+          <Sparkles className="w-4 h-4 text-[#7C3AED]" />
           <h3 className="text-sm font-bold text-slate-100">Quick AI Financial Tutor Topics</h3>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -271,7 +271,7 @@ export default function LearningView({ onAskAI, onNavigate }) {
             <button
               key={chip}
               onClick={() => onAskAI(chip)}
-              className="text-xs px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 transition-colors"
+              className="text-xs px-3 py-1.5 rounded-xl bg-[#7C3AED]/15 hover:bg-[#7C3AED]/25 text-violet-300 border border-[#7C3AED]/40 transition-colors"
             >
               {chip}
             </button>

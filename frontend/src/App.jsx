@@ -11,6 +11,10 @@ import PortfolioSimulatorView from './views/PortfolioSimulatorView';
 import ScenarioComparisonView from './views/ScenarioComparisonView';
 import LearningView from './views/LearningView';
 import SettingsView from './views/SettingsView';
+import TimeROIView from './views/TimeROIView';
+import ProductivityView from './views/ProductivityView';
+import AdvisoryConsentView from './views/AdvisoryConsentView';
+import LoginView from './views/LoginView';
 import { api } from './services/api';
 
 const ROUTE_TO_TAB = {
@@ -19,9 +23,12 @@ const ROUTE_TO_TAB = {
   '/simulator': 'simulator',
   '/risk': 'risk',
   '/scenarios': 'scenarios',
+  '/time-roi': 'time-roi',
+  '/productivity': 'productivity',
   '/assistant': 'assistant',
   '/learning': 'learning',
-  '/settings': 'settings'
+  '/settings': 'settings',
+  '/login': 'login'
 };
 
 export default function App() {
@@ -44,6 +51,21 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showBanner, setShowBanner] = useState(true);
   const [defaultCurrency, setDefaultCurrency] = useState('INR');
+  const [consentAccepted, setConsentAccepted] = useState(() => {
+    try {
+      return localStorage.getItem('assetra_consent_accepted') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const raw = localStorage.getItem('assetra_user');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const [assets, setAssets] = useState([]);
   const [marketOverview, setMarketOverview] = useState(null);
@@ -131,8 +153,57 @@ export default function App() {
     }
   };
 
+  const handleAcceptConsent = () => {
+    try {
+      localStorage.setItem('assetra_consent_accepted', 'true');
+    } catch {
+      // ignore storage errors
+    }
+    setConsentAccepted(true);
+    navigate('/dashboard');
+  };
+
+  const handleRevokeConsent = () => {
+    try {
+      localStorage.removeItem('assetra_consent_accepted');
+    } catch {
+      // ignore storage errors
+    }
+    setConsentAccepted(false);
+  };
+
+  const handleUserLogin = (user) => {
+    try {
+      if (user) {
+        localStorage.setItem('assetra_user', JSON.stringify(user));
+      } else {
+        localStorage.removeItem('assetra_user');
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setCurrentUser(user);
+    if (user) {
+      navigate('/dashboard');
+    }
+  };
+
+  const handleContinueGuest = () => {
+    const guest = {
+      name: 'Demo Learner',
+      email: 'demo@assetra.edu',
+      role: 'Guest',
+      signedInAt: new Date().toISOString()
+    };
+    handleUserLogin(guest);
+  };
+
+  if (!consentAccepted) {
+    return <AdvisoryConsentView onAccept={handleAcceptConsent} />;
+  }
+
   return (
-    <div className="flex min-h-screen w-full bg-navy-950 font-sans antialiased text-slate-100">
+    <div className="flex min-h-screen w-full bg-[#07110D] font-sans antialiased text-slate-100">
       {/* Collapsible Sticky Desktop + Mobile (<768px) Slide-Out Sidebar */}
       <Sidebar
         isCollapsed={sidebarCollapsed}
@@ -149,8 +220,10 @@ export default function App() {
           activeTab={activeTab}
           currentPortfolio={currentPortfolio}
           marketOverview={marketOverview}
+          currentUser={currentUser}
           onRefresh={loadInitialData}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onOpenLogin={() => navigate('/login')}
           onOpenAI={() => {
             setInitialAIPrompt('');
             navigate('/assistant');
@@ -241,6 +314,27 @@ export default function App() {
                   }
                 />
                 <Route
+                  path="/time-roi"
+                  element={
+                    <TimeROIView
+                      currentPortfolio={currentPortfolio}
+                      onAskAI={handleAskAIWithContext}
+                    />
+                  }
+                />
+                <Route
+                  path="/productivity"
+                  element={
+                    <ProductivityView
+                      assets={assets}
+                      savedSimulations={savedSimulations}
+                      currentPortfolio={currentPortfolio}
+                      onNavigatePath={(path) => navigate(path)}
+                      onAskAI={handleAskAIWithContext}
+                    />
+                  }
+                />
+                <Route
                   path="/assistant"
                   element={
                     <AIAssistantView
@@ -275,6 +369,17 @@ export default function App() {
                       assets={assets}
                       savedSimulations={savedSimulations}
                       onRefreshData={loadInitialData}
+                      onRevokeConsent={handleRevokeConsent}
+                    />
+                  }
+                />
+                <Route
+                  path="/login"
+                  element={
+                    <LoginView
+                      currentUser={currentUser}
+                      onLogin={handleUserLogin}
+                      onContinueGuest={handleContinueGuest}
                     />
                   }
                 />

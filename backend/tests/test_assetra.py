@@ -257,3 +257,70 @@ def test_synthetic_fallback_and_unit_rules():
     frac_res = compute_units_and_residual(10000.0, 5000000.0, allow_fractional=True)
     assert abs(frac_res["units"] - 0.002) < 1e-6
     assert frac_res["cash_residual"] == 0.0
+
+
+def test_gold_sgb_benchmark_label_and_derivation_note():
+    """Verify GOLD_SGB is named 'Gold 24K (benchmark)' and notes gold price × USD/INR derivation."""
+    r = _req("GET", "/api/assets/GOLD_SGB")
+    assert r.status_code == 200
+    g = r.json()
+    assert g["name"] == "Gold 24K (benchmark)"
+    assert "gold price" in g["description"].lower() and "usd/inr" in g["description"].lower()
+
+
+def test_usd_base_currency_simulation_and_risk():
+    """Verify USD base currency works end-to-end across mixed USD + INR assets."""
+    items = [
+        {"symbol": "RELIANCE", "weight_pct": 25.0},
+        {"symbol": "AAPL", "weight_pct": 25.0},
+        {"symbol": "GOLD_SGB", "weight_pct": 25.0},
+        {"symbol": "BTC", "weight_pct": 25.0},
+    ]
+    r_sim = _req(
+        "POST",
+        "/api/simulations",
+        json={
+            "name": "Pytest USD Base Portfolio",
+            "initial_amount": 10000.0,
+            "currency": "USD",
+            "items": items,
+        },
+    )
+    assert r_sim.status_code == 200, r_sim.text
+    sim = r_sim.json()
+    assert sim["currency"] == "USD"
+    assert sim["metrics"]["total_value"] > 0
+
+    # Verify INR asset converted to USD (RELIANCE price_in_base should be << native INR price)
+    rel_item = next(a for a in sim["allocations"] if a["symbol"] == "RELIANCE")
+    assert rel_item["price_in_base"] < rel_item["native_price"] / 50.0
+    # Verify USD asset stays in USD (AAPL price_in_base == native_price)
+    aapl_item = next(a for a in sim["allocations"] if a["symbol"] == "AAPL")
+    assert abs(aapl_item["price_in_base"] - aapl_item["native_price"]) < 0.01
+
+    r_risk = _req(
+        "POST",
+        "/api/risk/analyze-portfolio",
+        json={"initial_amount": 10000.0, "currency": "USD", "items": items},
+    )
+    assert r_risk.status_code == 200, r_risk.text
+    assert r_risk.json()["metrics"]["annualized_volatility"] > 0
+
+    _req("DELETE", f"/api/simulations/{sim['id']}")
+
+
+def test_coingecko_fallback_when_yfinance_fails(monkeypatch):
+    """Force yfinance to fail for BTC and verify CoinGecko fallback returns real BTC series."""
+    from app.services import market_data_fetcher as mdf
+
+    def _fail_yf(*args, **kwargs):
+        raise RuntimeError("Forced yfinance failure for CoinGecko fallback test")
+
+    monkeypatch.setattr(mdf, "_fetch_yfinance_series", _fail_yf)
+    res = mdf.fetch_real_asset_history("BTC")
+    assert res is not None, "Expected CoinGecko fallback to return real BTC data"
+    records, provider = res
+    assert "CoinGecko" in provider
+    assert len(records) >= 30
+    assert all(pt["data_source"] == "real" for pt in records)
+
