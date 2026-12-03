@@ -291,4 +291,115 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page).toHaveURL(/\/time-roi$/);
     await expect(page.locator('header h1')).toHaveText('Time ROI & Compounding');
   });
+
+  test('8. Risk Analysis page: mixed multi-asset portfolio risk cards, contributions & Pearson heatmap', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Risk Analysis', exact: true }).click();
+    await expect(page).toHaveURL(/\/risk$/);
+
+    await expect(page.getByRole('heading', { name: 'Multi-Asset Risk & Correlation Analytics' })).toBeVisible();
+    await expect(page.getByText('Annualized Volatility', { exact: true })).toBeVisible();
+    await expect(page.getByText('1-Day VaR (95%)', { exact: true })).toBeVisible();
+    await expect(page.getByText('Concentration (HHI)', { exact: true })).toBeVisible();
+    await expect(page.getByText('Sharpe Ratio', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Capital Weight vs. Marginal Risk Contribution' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Cross-Asset Correlation Matrix (Pearson)' })).toBeVisible();
+
+    // Verify Pearson correlation table has diagonal 1.00 values
+    const corrTable = page.locator('table').filter({ hasText: 'Asset' }).last();
+    await expect(corrTable).toBeVisible();
+    await expect(corrTable.getByText('1.00').first()).toBeVisible();
+
+    // If multiple saved portfolios exist, switch portfolio in dropdown and verify re-analysis completes
+    const portfolioSelect = page.locator('select').first();
+    if (await portfolioSelect.isVisible()) {
+      const options = await portfolioSelect.locator('option').all();
+      if (options.length > 1) {
+        const secondVal = await options[1].getAttribute('value');
+        if (secondVal) {
+          await portfolioSelect.selectOption(secondVal);
+          await expect(page.getByRole('heading', { name: 'Cross-Asset Correlation Matrix (Pearson)' })).toBeVisible();
+        }
+      }
+    }
+
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '12-risk-analysis.png'), fullPage: true });
+  });
+
+  test('9. Scenario Comparison page: custom scenario edit, add asset, run comparison & verify results', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Scenario Comparison', exact: true }).click();
+    await expect(page).toHaveURL(/\/scenarios$/);
+
+    await expect(page.getByRole('heading', { name: 'Multi-Asset Scenario Comparison' })).toBeVisible();
+
+    // Customize Strategy A title
+    const strategyATitleInput = page.locator('input[type="text"]').first();
+    await strategyATitleInput.fill('Custom Defense + Gold');
+
+    // Add GOLD_SGB to Strategy B, re-balance weights cleanly, and run custom comparison
+    const strategyBCard = page.locator('div.grid.grid-cols-1.md\\:grid-cols-2 > div.glass-card').nth(1);
+    const addSelect = strategyBCard.locator('select');
+    await addSelect.selectOption('GOLD_SGB');
+    await strategyBCard.getByRole('button', { name: 'Add', exact: true }).click();
+
+    // Adjust first weight so total != 100 then click Balance to normalize to 100%
+    const firstBWeight = strategyBCard.locator('input[type="number"]').nth(1);
+    await firstBWeight.fill('20');
+    const balanceBtn = strategyBCard.getByRole('button', { name: 'Balance', exact: true });
+    if (await balanceBtn.isVisible()) {
+      await balanceBtn.click();
+    }
+
+    await page.getByRole('button', { name: /Run Comparison/i }).click();
+
+    await expect(page.getByRole('heading', { name: 'Head-to-Head Quantitative Metrics' })).toBeVisible();
+    await expect(page.locator('table th', { hasText: 'Custom Defense + Gold' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'AI Scenario Synthesis & Educational Takeaways' })).toBeVisible();
+
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '13-scenario-comparison.png'), fullPage: true });
+  });
+
+  test('10. AI Assistant page: type and send question, verify AI response', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+
+    await expect(page.getByRole('heading', { name: 'Assetra AI Educational Tutor' })).toBeVisible();
+
+    const question = 'How does adding gold reduce overall portfolio volatility?';
+    const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
+    await chatInput.fill(question);
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+
+    // User bubble & AI answer appear
+    await expect(page.locator('p', { hasText: question }).first()).toBeVisible();
+    await expect(page.getByText(/Gold/i).nth(1)).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Explore Follow-ups:').last()).toBeVisible({ timeout: 20000 });
+
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '14-ai-assistant-chat.png'), fullPage: false });
+  });
+
+  test('11. Settings page: Sync Live Market Data & Review Consent Gate', async ({ page }) => {
+    test.setTimeout(90000);
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+
+    await expect(page.getByRole('heading', { name: 'Assetra Settings & Preferences' })).toBeVisible();
+
+    // Trigger Sync Live Market Data
+    await page.getByRole('button', { name: /Sync Live Market Data/i }).click();
+    await expect(page.getByText(/Market sync complete:/i)).toBeVisible({ timeout: 45000 });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '15-settings-sync-live.png'), fullPage: true });
+
+    // Click Review Consent Gate and confirm mandatory consent gate returns
+    await page.getByRole('button', { name: /Review Consent Gate/i }).click();
+    await expect(page.getByText('Advisory Consent Gate')).toBeVisible();
+    await expect(page.getByTestId('consent-accept-btn')).toBeDisabled();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '16-settings-review-consent.png'), fullPage: true });
+  });
 });

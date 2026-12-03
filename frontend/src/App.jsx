@@ -84,8 +84,8 @@ export default function App() {
     }
   }, [sidebarCollapsed]);
 
-  const loadInitialData = async () => {
-    setLoading(true);
+  const loadInitialData = async (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const [assetsData, marketData, simsData] = await Promise.all([
@@ -368,7 +368,7 @@ export default function App() {
                       }}
                       assets={assets}
                       savedSimulations={savedSimulations}
-                      onRefreshData={loadInitialData}
+                      onRefreshData={() => loadInitialData(true)}
                       onRevokeConsent={handleRevokeConsent}
                     />
                   }
