@@ -108,3 +108,34 @@ class TimeActivity(Base):
     is_productive = Column(Boolean, nullable=True)
     color = Column(String(20), default="#10B981")
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AIConversation(Base):
+    __tablename__ = "ai_conversations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(140), nullable=False, default="New Conversation")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    messages = relationship(
+        "AIMessage",
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        order_by="AIMessage.id.asc()",
+    )
+
+
+class AIMessage(Base):
+    __tablename__ = "ai_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(Integer, ForeignKey("ai_conversations.id"), index=True, nullable=False)
+    role = Column(String(20), nullable=False)  # "user" or "assistant"
+    content = Column(Text, nullable=False)
+    mode = Column(String(20), default="offline")  # "gemini" or "offline"
+    concepts_json = Column(Text, default="[]")
+    followups_json = Column(Text, default="[]")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    conversation = relationship("AIConversation", back_populates="messages")

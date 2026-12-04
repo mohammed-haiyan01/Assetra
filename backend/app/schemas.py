@@ -168,15 +168,46 @@ class ScenarioCompareResponse(BaseModel):
 
 class AIChatRequest(BaseModel):
     question: str
+    conversation_id: Optional[int] = None
+    portfolio_id: Optional[int] = None
     portfolio_context: Optional[Dict[str, Any]] = None
     scenario_context: Optional[Dict[str, Any]] = None
     asset_context: Optional[str] = None
 
+
+class AIMessageItem(BaseModel):
+    id: int
+    role: str
+    content: str
+    mode: str = "offline"
+    concepts: List[str] = []
+    followups: List[str] = []
+    created_at: Optional[datetime] = None
+
+
+class AIConversationSummary(BaseModel):
+    id: int
+    title: str
+    message_count: int = 0
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class AIConversationDetail(BaseModel):
+    id: int
+    title: str
+    messages: List[AIMessageItem] = []
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
 class AIChatResponse(BaseModel):
+    conversation_id: Optional[int] = None
     answer: str
+    mode: str = "offline"
     educational_concepts: List[str] = []
     suggested_followups: List[str] = []
-    disclaimer: str = "Assetra is an educational simulator. Not financial advice. Historical simulations do not guarantee future returns."
+    disclaimer: str = "Assetra provides educational and simulated insights, not guaranteed investment advice."
 
 
 class TimeActivityCreate(BaseModel):

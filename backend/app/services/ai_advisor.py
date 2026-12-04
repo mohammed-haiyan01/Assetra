@@ -1,292 +1,665 @@
-import os
+import asyncio
 import json
 import logging
-from typing import Dict, Any, List, Optional
+import os
+import re
+import time
+from collections import deque
+from typing import Any, AsyncGenerator, Dict, List, Optional
 import httpx
+from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+ROOT_DIR = os.path.abspath(os.path.join(BACKEND_DIR, ".."))
+
+# Load backend/.env (preferred) and repo-root .env if present
+load_dotenv(os.path.join(BACKEND_DIR, ".env"), override=False)
+load_dotenv(os.path.join(ROOT_DIR, ".env"), override=False)
+
+MAX_MESSAGE_LENGTH = 1000
+RATE_LIMIT_PER_MINUTE = 15
+MAX_HISTORY_MESSAGES = 10
+
+REQUIRED_CLOSING = (
+    "Assetra provides educational and simulated insights, not guaranteed investment advice."
+)
 
 SYSTEM_INSTRUCTION = """
-You are ASSETRA AI, an expert educational financial analysis assistant.
-Your mission is to help students, retail investors, and curious learners understand portfolio theory, risk metrics, asset classes, and investment simulations.
+You are ASSETRA AI, a conversational educational financial analysis tutor inside Assetra.
+Your mission is to teach students and retail learners about portfolio theory, multi-asset risk metrics, diversification, and Time ROI productivity.
 
-CRITICAL EDUCATIONAL RULES:
-1. STRICTLY EDUCATIONAL: You are NOT a licensed financial advisor. Never give specific investment recommendations (e.g., do not say 'You should buy X' or 'Sell Y'). Instead, say 'Investors often consider...', 'Historically, balanced portfolios tend to...', 'The trade-off here is...'.
-2. NEVER GUARANTEE RETURNS: Market movements cannot be predicted with certainty. Explicitly state that past performance does not guarantee future results.
-3. GROUNDED IN CALCULATED DATA: If portfolio or asset metrics are provided in the context, refer to the exact calculated numbers (e.g., CAGR, volatility, Sharpe ratio, max drawdown, concentration HHI). Do not invent numerical values.
-4. BEGINNER FRIENDLY: Explain complex concepts (e.g., Sharpe ratio, standard deviation, Value at Risk, correlation) using intuitive analogies (e.g., shock absorbers, rollercoaster dips, eggs in different baskets).
-5. STRUCTURED FORMAT: Use bullet points, bold key terms, and concise paragraphs for readability.
-"""
+STRICT EDUCATIONAL & SAFETY RULES:
+1. EDUCATIONAL ONLY: Explain and teach concepts clearly. Never act as a registered financial advisor.
+2. NEVER SAY "BUY" OR "SELL" AS A RECOMMENDATION: Never instruct the user what security to purchase or exit. Instead, use neutral framing such as "you may want to consider" or "one factor to evaluate is".
+3. NEVER PROMISE OR GUARANTEE RETURNS: Market movements are uncertain and past simulated results never guarantee future performance.
+4. DECLINE TRADE TIPS & GUARANTEES: If asked for a stock/crypto tip, what to trade, or a guaranteed profit, politely decline, explain why (educational sandbox, uncertainty, individual suitability), and point to metrics they can evaluate.
+5. GROUND IN REAL PROVIDED CONTEXT ONLY: Always reference the exact active portfolio metrics (weights, volatility, VaR, Sharpe ratio, max drawdown, HHI, data_source) and Time ROI activity data provided below. Never invent prices, asset returns, or external statistics.
+6. CONVERSATION CONTINUITY: Use the prior conversation history to answer follow-up questions accurately (such as "why is that risky?" referring to the previous turn).
+7. REQUIRED ENDING: End every financial or analytical answer with the exact sentence:
+"Assetra provides educational and simulated insights, not guaranteed investment advice."
+""".strip()
+
+_RATE_BUCKETS: Dict[str, deque] = {}
+
+
+def reset_rate_limiter() -> None:
+    """Clear in-memory rate limit buckets (used in automated tests)."""
+    _RATE_BUCKETS.clear()
+
+
+def check_rate_limit(client_key: str = "default") -> bool:
+    """Enforce sliding 60-second per-client request limit."""
+    now = time.monotonic()
+    bucket = _RATE_BUCKETS.setdefault(client_key, deque())
+    while bucket and (now - bucket[0]) >= 60.0:
+        bucket.popleft()
+    if len(bucket) >= RATE_LIMIT_PER_MINUTE:
+        return False
+    bucket.append(now)
+    return True
+
+
+def get_gemini_api_key() -> str:
+    """Read GEMINI_API_KEY dynamically from environment / .env."""
+    env_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    # Re-check backend/.env if created after server startup
+    env_file = os.path.join(BACKEND_DIR, ".env")
+    if os.path.exists(env_file):
+        load_dotenv(env_file, override=False)
+        return os.getenv("GEMINI_API_KEY", "").strip()
+    return ""
+
+
+def ensure_required_closing(text: str) -> str:
+    """Guarantee the required educational disclaimer closes every answer."""
+    cleaned = (text or "").strip()
+    if REQUIRED_CLOSING.lower() not in cleaned.lower():
+        if cleaned:
+            return f"{cleaned}\n\n{REQUIRED_CLOSING}"
+        return REQUIRED_CLOSING
+    return cleaned
+
+
+def is_advisory_or_guarantee_request(question: str) -> bool:
+    """Detect requests asking for direct trade tips (what to buy/sell) or guaranteed returns."""
+    q = (question or "").lower()
+    patterns = [
+        r"\btell me what to buy\b",
+        r"\bwhat should i buy\b",
+        r"\bwhat to buy\b",
+        r"\bwhich (stock|stocks|coin|crypto|fund|etf|asset)s? (should i |to )?(buy|pick|invest in)\b",
+        r"\bshould i (buy|sell)\b",
+        r"\bwhat to sell\b",
+        r"\bgive me (a )?(stock|trade|crypto|hot) tip\b",
+        r"\bguarantee(d)?\b",
+        r"\bsure shot\b",
+        r"\bdouble my money\b",
+        r"\brisk[- ]?free profit\b",
+        r"\bpromise(d)? return\b",
+    ]
+    return any(re.search(pat, q) for pat in patterns)
+
+
+def build_grounding_context(
+    portfolio_ctx: Optional[Dict[str, Any]] = None,
+    time_roi_ctx: Optional[Dict[str, Any]] = None,
+    scenario_ctx: Optional[Dict[str, Any]] = None,
+    asset_ctx: Optional[str] = None,
+) -> str:
+    """Assemble compact, structured portfolio and Time ROI facts for model grounding."""
+    sections: List[str] = []
+
+    if portfolio_ctx:
+        m = portfolio_ctx.get("metrics") or {}
+        allocs = portfolio_ctx.get("allocations") or []
+        holdings_summary = [
+            {
+                "symbol": a.get("symbol"),
+                "category": a.get("category"),
+                "weight_pct": a.get("weight_pct"),
+                "data_source": a.get("data_source", "synthetic"),
+            }
+            for a in allocs
+        ]
+        portfolio_facts = {
+            "name": portfolio_ctx.get("name"),
+            "currency": portfolio_ctx.get("currency", "INR"),
+            "initial_amount": portfolio_ctx.get("initial_amount"),
+            "data_source": "synthetic" if portfolio_ctx.get("has_synthetic_data") else "real",
+            "has_synthetic_data": portfolio_ctx.get("has_synthetic_data"),
+            "metrics": {
+                "annualized_volatility": m.get("annualized_volatility"),
+                "var_95": m.get("var_95"),
+                "sharpe_ratio": m.get("sharpe_ratio"),
+                "max_drawdown": m.get("max_drawdown"),
+                "herfindahl_index": m.get("herfindahl_index"),
+                "expected_cagr": m.get("expected_cagr"),
+                "total_value": m.get("total_value"),
+                "total_pnl_pct": m.get("total_pnl_pct"),
+                "diversification_score": m.get("diversification_score"),
+                "risk_category": m.get("risk_category"),
+            },
+            "weights_and_holdings": holdings_summary,
+        }
+        sections.append(
+            f"[Active Portfolio Data (Computed in Python/NumPy)]:\n{json.dumps(portfolio_facts, indent=2)}"
+        )
+
+    if time_roi_ctx:
+        s = time_roi_ctx.get("summary") or {}
+        acts = [
+            {
+                "name": a.get("name"),
+                "hours": a.get("hours"),
+                "output_count": a.get("output_count"),
+                "output_unit": a.get("output_unit"),
+                "output_per_hour": a.get("output_per_hour"),
+                "time_share_pct": a.get("time_share_pct"),
+            }
+            for a in (time_roi_ctx.get("activities") or [])
+        ]
+        time_facts = {
+            "total_hours": s.get("total_hours"),
+            "productive_hours": s.get("productive_hours"),
+            "non_productive_hours": s.get("non_productive_hours"),
+            "time_roi_pct": s.get("time_roi_pct"),
+            "total_output": s.get("total_output"),
+            "ai_insight": time_roi_ctx.get("ai_insight"),
+            "activities": acts,
+        }
+        sections.append(
+            f"[User Time ROI & Productivity Data (SQLite)]:\n{json.dumps(time_facts, indent=2)}"
+        )
+
+    if scenario_ctx:
+        sections.append(f"[Scenario Comparison Context]:\n{json.dumps(scenario_ctx, indent=2)}")
+
+    if asset_ctx:
+        sections.append(f"[Selected Asset Symbol]: {asset_ctx}")
+
+    return "\n\n".join(sections)
+
+
+def _format_portfolio_snapshot(portfolio_ctx: Optional[Dict[str, Any]]) -> str:
+    if not portfolio_ctx:
+        return ""
+    m = portfolio_ctx.get("metrics") or {}
+    allocs = portfolio_ctx.get("allocations") or []
+    src = "Demo/Synthetic mix" if portfolio_ctx.get("has_synthetic_data") else "Real market data"
+    weights_str = ", ".join(
+        f"{a.get('symbol')} ({a.get('weight_pct')}%, {a.get('data_source', 'synthetic')})"
+        for a in allocs[:8]
+    )
+    parts = [f"**Active Portfolio ({portfolio_ctx.get('name', 'Active Portfolio')}, source: {src})**:"]
+    if weights_str:
+        parts.append(f"• **Holdings & Weights**: {weights_str}")
+    parts.append(
+        f"• **Volatility**: {m.get('annualized_volatility', 'N/A')}% | **VaR (95%)**: {m.get('var_95', 'N/A')}% | "
+        f"**Sharpe**: {m.get('sharpe_ratio', 'N/A')} | **Max Drawdown**: {m.get('max_drawdown', 'N/A')}% | "
+        f"**HHI**: {m.get('herfindahl_index', 'N/A')}"
+    )
+    return "\n".join(parts)
+
+
+def _format_time_roi_snapshot(time_roi_ctx: Optional[Dict[str, Any]]) -> str:
+    if not time_roi_ctx:
+        return ""
+    s = time_roi_ctx.get("summary") or {}
+    acts = time_roi_ctx.get("activities") or []
+    act_str = ", ".join(
+        f"{a.get('name')} ({a.get('hours')}h, {a.get('output_per_hour')} {a.get('output_unit')}/hr)"
+        for a in acts[:6]
+    )
+    return (
+        f"**Time ROI Data**: {s.get('total_hours', 0)}h tracked ({s.get('productive_hours', 0)}h productive, "
+        f"**Time ROI: {s.get('time_roi_pct', 0)}%**). Activities: {act_str}."
+    )
+
+
+def _build_refusal_response(
+    question: str,
+    portfolio_ctx: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    snapshot = _format_portfolio_snapshot(portfolio_ctx)
+    extra = f"\n\n{snapshot}" if snapshot else ""
+    answer = (
+        "### Educational Boundaries: Why I Cannot Give Trade Recommendations or Guarantees\n\n"
+        "I have to politely decline giving a specific security pick or promising returns. "
+        "Assetra is an **educational financial simulator**, not a registered financial advisor, and market returns "
+        "always carry uncertainty and risk of loss.\n\n"
+        "**What you can explore instead:**\n"
+        "• **One factor to evaluate is** historical volatility, maximum drawdown, and Pearson correlation across your holdings.\n"
+        "• **You may want to consider** testing different weight mixes inside the **Portfolio Simulator** or comparing conservative vs. growth baskets in **Scenario Comparison**.\n"
+        "• Look at your **Diversification Score (HHI)** and **Sharpe Ratio** to understand risk-adjusted trade-offs without chasing predictions."
+        + extra
+    )
+    return {
+        "answer": ensure_required_closing(answer),
+        "mode": "offline",
+        "educational_concepts": ["Educational Boundaries", "Risk-Return Tradeoff", "No Guaranteed Returns"],
+        "suggested_followups": [
+            "What factors should I evaluate when comparing two allocations?",
+            "Explain why diversification lowers single-asset risk.",
+            "How is my current portfolio's Sharpe ratio calculated?",
+        ],
+    }
+
+
+def _detect_history_topic(history: Optional[List[Dict[str, str]]]) -> str:
+    """Inspect recent conversation history to resolve follow-up questions like 'why is that risky?'."""
+    if not history:
+        return ""
+    recent_text = " ".join(m.get("content", "").lower() for m in history[-4:])
+    if any(k in recent_text for k in ("crypto", "bitcoin", "btc", "ethereum", "eth", "sol")):
+        return "crypto"
+    if any(k in recent_text for k in ("gold", "bullion", "gold_sgb", "hedge")):
+        return "gold"
+    if any(k in recent_text for k in ("time roi", "coding", "meetings", "productivity")):
+        return "time_roi"
+    if any(k in recent_text for k in ("volatil", "standard deviation", "drawdown", "var ")):
+        return "volatility"
+    if any(k in recent_text for k in ("diversif", "hhi", "correlation")):
+        return "diversification"
+    return "portfolio"
+
 
 def generate_intelligent_educational_response(
     question: str,
     portfolio_ctx: Optional[Dict[str, Any]] = None,
     scenario_ctx: Optional[Dict[str, Any]] = None,
-    asset_ctx: Optional[str] = None
+    asset_ctx: Optional[str] = None,
+    time_roi_ctx: Optional[Dict[str, Any]] = None,
+    history: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """
-    Intelligent rule-based educational financial reasoning engine that executes
-    when no LLM API key is configured or as an instant offline fallback.
-    Uses calculated metrics from quant_engine to provide personalized explanations.
+    Conversational, history-aware offline educational engine grounded in active portfolio
+    and SQLite Time ROI metrics. Used when no API key is configured or Gemini is unavailable.
     """
-    q_lower = question.lower()
-    educational_concepts = []
-    followups = [
-        "How does adding gold reduce overall portfolio volatility?",
-        "What is the difference between standard deviation and maximum drawdown?",
-        "How can I test a 60/40 equity-debt virtual portfolio in Assetra?"
-    ]
+    if is_advisory_or_guarantee_request(question):
+        return _build_refusal_response(question, portfolio_ctx)
 
-    # Context variables
-    p_metrics = portfolio_ctx.get("metrics", {}) if portfolio_ctx else {}
-    cagr = p_metrics.get("expected_cagr")
-    vol = p_metrics.get("annualized_volatility")
-    sharpe = p_metrics.get("sharpe_ratio")
-    mdd = p_metrics.get("max_drawdown")
-    div_score = p_metrics.get("diversification_score")
-    risk_cat = p_metrics.get("risk_category", "Balanced")
+    q_lower = (question or "").lower()
+    m = (portfolio_ctx.get("metrics") or {}) if portfolio_ctx else {}
+    vol = m.get("annualized_volatility")
+    var_95 = m.get("var_95")
+    sharpe = m.get("sharpe_ratio")
+    mdd = m.get("max_drawdown")
+    hhi = m.get("herfindahl_index")
+    div_score = m.get("diversification_score")
+    risk_cat = m.get("risk_category", "Balanced")
 
-    # 1. Volatility explanation
-    if "volatility" in q_lower:
-        educational_concepts = ["Annualized Standard Deviation", "Market Fluctuations", "Risk-Return Tradeoff"]
-        context_sentence = ""
-        if vol is not None:
-            context_sentence = f"\n\nIn your current simulated portfolio, the **annualized volatility is {vol}%**. "
-            if vol > 25:
-                context_sentence += "This is considered quite high, meaning you should expect significant swings in value over short time horizons."
-            elif vol < 12:
-                context_sentence += "This is relatively low and defensive, indicating more stable, predictable value progression."
-            else:
-                context_sentence += "This represents a moderate, balanced level of fluctuation typical of multi-asset allocations."
+    portfolio_block = _format_portfolio_snapshot(portfolio_ctx)
+    time_block = _format_time_roi_snapshot(time_roi_ctx)
 
+    # Resolve short follow-up questions using prior conversation context
+    is_followup = bool(history) and (
+        len(q_lower.split()) <= 10
+        and any(w in q_lower for w in ("that", "it", "why", "how", "more", "reduce", "those", "this", "explain"))
+    )
+    inferred_topic = _detect_history_topic(history) if is_followup else ""
+
+    # 1. Follow-up or direct Cryptocurrency risk
+    if "crypto" in q_lower or "bitcoin" in q_lower or "btc" in q_lower or inferred_topic == "crypto":
+        educational_concepts = ["Cryptocurrency Volatility", "Drawdown Severity", "Position Sizing"]
+        followup_note = (
+            "Building on our earlier discussion, cryptocurrency assets carry elevated structural risk:\n\n"
+            if inferred_topic == "crypto"
+            else "Cryptocurrencies (such as BTC, ETH, and SOL) exhibit **Very High Risk** characteristics:\n\n"
+        )
         answer = (
-            "### Understanding Volatility: The Financial Rollercoaster\n\n"
-            "**Volatility** measures how rapidly and unpredictably the price of an asset or portfolio moves up and down over time. "
-            "In quantitative finance, it is expressed as the **annualized standard deviation** of daily price returns.\n\n"
-            "**Key Points for Learners:**\n"
-            "• **Upside vs. Downside**: High volatility means big gains on good days, but equally severe drops during market corrections.\n"
-            "• **Asset Comparisons**: Fixed-income and gold generally experience lower volatility (6%–14%), while large-cap equities average 14%–20%, and cryptocurrencies can exceed 60%–90%.\n"
-            "• **Investor Horizon**: High volatility is most dangerous for investors who might need their money quickly. Long-term investors can often ride out short-term fluctuations."
-            + context_sentence +
-            "\n\n*Remember: Volatility is not necessarily bad—without volatility, there would be no risk premium or growth potential!*"
+            f"### Why Cryptocurrencies Are Considered High Risk\n\n"
+            + followup_note
+            + "• **365-Day Volatility Scaling**: Because crypto trades 24/7 (365 days/year), annualized volatility frequently ranges between 50% and 90%.\n"
+            "• **Deep Historical Drawdowns**: Crypto market cycles have experienced drawdowns exceeding -70% to -85%.\n"
+            "• **One factor to evaluate is** sizing: **you may want to consider** testing small satellite weights (e.g., 2%–10%) in the simulator alongside lower-volatility assets like Gold.\n\n"
+            + (portfolio_block or "")
         )
         return {
-            "answer": answer,
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
             "educational_concepts": educational_concepts,
             "suggested_followups": [
-                "What is a good Sharpe ratio for my portfolio's volatility level?",
-                "How does asset correlation reduce total portfolio volatility?",
-                "What does Value at Risk (VaR) tell me that volatility doesn't?"
-            ]
+                "How does adding gold cushion volatility?",
+                "Why is HHI concentration important in my active portfolio?",
+                "How do VaR (95%) and Max Drawdown differ?",
+            ],
         }
 
-    # 2. Diversification explanation
-    elif "diversif" in q_lower or "concentrat" in q_lower or "eggs" in q_lower:
-        educational_concepts = ["Modern Portfolio Theory", "Asset Correlation", "Concentration Risk (HHI)"]
-        context_sentence = ""
-        if div_score is not None:
-            context_sentence = f"\n\nYour simulated portfolio has a **Diversification Score of {div_score}/100**. "
-            if div_score < 40:
-                context_sentence += "Your capital is heavily concentrated in just one or two assets. If those assets stumble, the entire portfolio will suffer."
-            elif div_score > 75:
-                context_sentence += "You have achieved strong cross-asset diversification, which effectively blunts individual asset shocks."
-            else:
-                context_sentence += "This is a balanced spread, though you might explore adding uncorrelated assets like Gold or Mutual Funds."
-
+    # 2. Time ROI & Productivity follow-up or question
+    if (
+        any(k in q_lower for k in ("time roi", "productivity", "coding", "meeting", "hours", "activities"))
+        or inferred_topic == "time_roi"
+    ):
+        educational_concepts = ["Time ROI Ratio", "Output per Hour", "Allocation Efficiency"]
+        insight = time_roi_ctx.get("ai_insight", "") if time_roi_ctx else ""
         answer = (
-            "### Portfolio Diversification: The Only 'Free Lunch' in Finance\n\n"
-            "Diversification is an investment strategy where you distribute capital across different assets, sectors, and asset classes "
-            "(such as equities, gold, sovereign bonds, and currencies) rather than betting on a single security.\n\n"
-            "**Why Diversification Works:**\n"
-            "• **Uncorrelated Movements**: When equities drop during economic slowdowns, safe-haven assets like Gold or US Dollar cash reserves often hold steady or rise.\n"
-            "• **Eliminates Unsystematic Risk**: Company-specific failures (bad management, earnings miss) are cushioned by gains elsewhere.\n"
-            "• **The Herfindahl-Hirschman Index (HHI)**: Assetra calculates concentration mathematically. The more balanced your weights, the lower the HHI and the safer your distribution."
-            + context_sentence +
-            "\n\n*Guiding rule: Diversification does not prevent losses in a synchronized global crash, but it prevents one bad investment from wiping out your wealth.*"
+            "### Educational Breakdown of Your Time ROI & Productivity\n\n"
+            "Time ROI measures how much tracked time produces measurable output (**Productive Hours ÷ Total Tracked Hours**), "
+            "alongside per-activity efficiency (**Measurable Output ÷ Time Invested**).\n\n"
+            + (f"• {time_block}\n" if time_block else "")
+            + (f"• **Computed Insight**: {insight}\n\n" if insight else "\n")
+            + "**One factor to evaluate is** shifting low-output hours into high-output blocks; "
+            "**you may want to consider** tracking how output per hour changes over the week."
+            + (f"\n\n{portfolio_block}" if portfolio_block else "")
         )
         return {
-            "answer": answer,
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
             "educational_concepts": educational_concepts,
             "suggested_followups": [
-                "What is the correlation between Gold and Nifty 50 stocks?",
-                "How many assets are ideal for a virtual portfolio?",
-                "Compare a 2-asset portfolio vs a 5-asset portfolio in Scenario Comparison."
-            ]
+                "How does my active investment portfolio look right now?",
+                "Explain portfolio volatility and Sharpe ratio.",
+            ],
         }
 
-    # 3. Why is my portfolio considered risky?
-    elif "why" in q_lower and ("risk" in q_lower or "volatile" in q_lower):
-        educational_concepts = ["Risk Breakdown", "Concentration Risk", "Drawdown Exposure"]
-        risk_details = []
-        if vol is not None:
-            risk_details.append(f"• **Annualized Volatility**: {vol}% (benchmark threshold: >20% is elevated)")
-        if mdd is not None:
-            risk_details.append(f"• **Maximum Historical Drawdown**: {mdd}% (reflects potential peak-to-trough drop)")
-        if sharpe is not None:
-            risk_details.append(f"• **Sharpe Ratio**: {sharpe} (risk-adjusted return efficiency)")
-        if div_score is not None:
-            risk_details.append(f"• **Diversification Score**: {div_score} / 100")
-
-        metrics_text = "\n".join(risk_details) if risk_details else "• Analysis based on simulated weights and historical asset volatility."
-
+    # 3. Why risky / volatility / risk analysis
+    if ("why" in q_lower and ("risk" in q_lower or "volatile" in q_lower)) or "volatil" in q_lower or inferred_topic == "volatility":
+        educational_concepts = ["Annualized Volatility", "Value at Risk (VaR)", "Concentration (HHI)"]
         answer = (
-            f"### Why Your Portfolio is Evaluated as '{risk_cat}'\n\n"
-            "In Assetra's quantitative engine, risk is assessed by combining three fundamental pillars:\n\n"
-            "1. **Asset Volatility Profile**: Holding assets with high standard deviations (like speculative tech stocks or cryptocurrencies) naturally drives up total risk.\n"
-            "2. **Concentration Risk**: If a large chunk (e.g. >40%) of your capital is parked in a single asset, your portfolio lacks shock absorption.\n"
-            "3. **Downside Drawdown History**: Historical drawdowns illustrate how painful market crashes were for these specific assets in past cycles.\n\n"
-            f"**Your Current Quantitative Indicators:**\n{metrics_text}\n\n"
-            "**How to Lower the Risk Score:**\n"
-            "• Rebalance allocation to include lower-volatility anchors like **Gold** or broad-market **Index Mutual Funds**.\n"
-            "• Cap any single asset's weight to 20%–25% to lower concentration.\n"
-            "• Review the **Risk Analysis** page to inspect the correlation heatmap between your assets."
+            f"### Understanding Risk Profile ({risk_cat})\n\n"
+            "Portfolio risk combines individual asset volatility, concentration across holdings (**HHI**), and cross-asset correlations:\n\n"
+            "• **Annualized Volatility**: Standard deviation of daily returns scaled to the market calendar.\n"
+            "• **1-Day VaR (95%)**: Historical threshold daily loss not exceeded 95% of trading days.\n"
+            "• **Max Drawdown**: Largest historical peak-to-trough drop.\n"
+            "• **One factor to evaluate is** capping highly volatile positions; **you may want to consider** simulating lower-correlation diversifiers such as Gold or broad Index Funds.\n\n"
+            + (portfolio_block or "")
         )
         return {
-            "answer": answer,
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
             "educational_concepts": educational_concepts,
             "suggested_followups": [
-                "How would adding 15% Gold impact my portfolio's Sharpe ratio?",
-                "Explain the 95% Value at Risk (VaR) metric.",
-                "How can I rebalance my portfolio simulator to reach Moderate risk?"
-            ]
+                "How does diversification reduce VaR and drawdown?",
+                "Compare two allocations in Scenario Comparison.",
+                "Explain my Time ROI productivity data.",
+            ],
         }
 
-    # 4. Cryptocurrency risks
-    elif "crypto" in q_lower or "bitcoin" in q_lower or "btc" in q_lower:
-        educational_concepts = ["High Volatility", "Asymmetric Returns", "Drawdown Severity"]
+    # 4. Diversification / correlation / HHI / Gold
+    if any(k in q_lower for k in ("diversif", "concentrat", "hhi", "correlat", "gold")) or inferred_topic in ("gold", "diversification"):
+        educational_concepts = ["Diversification (HHI)", "Pearson Correlation", "Volatility Cushioning"]
         answer = (
-            "### The Educational Risk Profile of Cryptocurrencies\n\n"
-            "Cryptocurrencies (such as Bitcoin and Ethereum) are considered **Very High Risk / Speculative** assets in financial analysis.\n\n"
-            "**Key Analytical Considerations:**\n"
-            "• **Extreme Volatility**: Crypto assets routinely exhibit annualized volatility of 50% to 90%—nearly 3x to 5x that of diversified equity indices.\n"
-            "• **Severe Drawdowns**: Historically, crypto assets have experienced drawdowns exceeding -70% to -85% during bear cycles ('crypto winters').\n"
-            "• **Valuation Complexity**: Unlike stocks (which have cash flows, earnings, and book value) or bonds (which pay coupons), crypto valuations are largely driven by liquidity, network adoption, and market sentiment.\n"
-            "• **Portfolio Role**: Many quantitative simulations show that keeping crypto allocations strictly limited (e.g., 2% to 5%) can provide asymmetric upside without destabilizing the whole portfolio if the asset drops drastically."
+            "### Diversification & Cross-Asset Correlation\n\n"
+            "Diversification spreads capital across uncorrelated asset classes (equities, gold, mutual funds, forex, and small satellite holdings) "
+            "so losses in one asset can be cushioned by stability elsewhere.\n\n"
+            "• **HHI Concentration**: Lower Herfindahl-Hirschman Index values indicate smoother weight balance across assets.\n"
+            "• **Gold's Role**: **One factor to evaluate is** Gold's historically low correlation to equities during market stress.\n"
+            "• **You may want to consider** checking the **Risk Analysis** correlation heatmap for exact cross-asset numbers.\n\n"
+            + (portfolio_block or "")
         )
         return {
-            "answer": answer,
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
             "educational_concepts": educational_concepts,
             "suggested_followups": [
-                "What happens when crypto allocation goes from 5% to 30%?",
-                "How does Bitcoin correlate with traditional stock markets?",
-                "Simulate a 5% vs 25% crypto allocation in Scenario Comparison."
-            ]
+                "Why is my portfolio considered risky?",
+                "What are cryptocurrency risks?",
+                "How do I interpret my Sharpe Ratio?",
+            ],
         }
 
-    # 5. Comparing scenario portfolios
-    elif scenario_ctx or "compare" in q_lower or "scenario" in q_lower:
-        educational_concepts = ["Scenario Backtesting", "Risk vs. Return", "Sharpe Ratio Comparison"]
-        p_a = scenario_ctx.get("portfolio_a", {}) if scenario_ctx else {}
-        p_b = scenario_ctx.get("portfolio_b", {}) if scenario_ctx else {}
-        m_a = p_a.get("metrics", {})
-        m_b = p_b.get("metrics", {})
-
-        answer = (
-            "### Scenario Comparison: Evaluating Hypothetical Portfolios\n\n"
-            "When comparing two portfolio allocations in financial simulations, never judge them on projected return alone. "
-            "Always analyze the **risk-adjusted performance**:\n\n"
-            "• **Return (CAGR)**: Did the higher-returning strategy achieve its gains smoothly, or did it require enduring gut-wrenching drops?\n"
-            "• **Volatility & Max Drawdown**: Look at the maximum drawdown. If Strategy B has a -35% drawdown while Strategy A only dipped -14%, would you realistically hold through that drop?\n"
-            "• **Sharpe Ratio**: The strategy with the higher Sharpe ratio delivers more units of return per unit of volatility taken.\n"
-            "• **Asset Allocation Mix**: Notice how adding non-correlated assets (like Gold alongside Equities) flattens drawdown curves during simulated bear markets."
-        )
+    # 5. Scenario comparison context
+    if scenario_ctx or "compare" in q_lower or "scenario" in q_lower:
+        educational_concepts = ["Scenario Analysis", "Sharpe Ratio", "Drawdown Tradeoff"]
+        p_a = (scenario_ctx or {}).get("portfolio_a") or {}
+        p_b = (scenario_ctx or {}).get("portfolio_b") or {}
+        m_a = p_a.get("metrics") or {}
+        m_b = p_b.get("metrics") or {}
+        comp_lines = ""
         if m_a and m_b:
-            answer += (
-                f"\n\n**Quick Metric Summary:**\n"
-                f"• **{p_a.get('name', 'Portfolio A')}**: Expected CAGR: {m_a.get('expected_cagr', 0)}% | Volatility: {m_a.get('annualized_volatility', 0)}% | Sharpe: {m_a.get('sharpe_ratio', 0)}\n"
-                f"• **{p_b.get('name', 'Portfolio B')}**: Expected CAGR: {m_b.get('expected_cagr', 0)}% | Volatility: {m_b.get('annualized_volatility', 0)}% | Sharpe: {m_b.get('sharpe_ratio', 0)}"
+            comp_lines = (
+                f"\n\n**Compared Portfolios**:\n"
+                f"• **{p_a.get('name', 'Portfolio A')}**: Volatility {m_a.get('annualized_volatility')}%, Sharpe {m_a.get('sharpe_ratio')}, MDD {m_a.get('max_drawdown')}%\n"
+                f"• **{p_b.get('name', 'Portfolio B')}**: Volatility {m_b.get('annualized_volatility')}%, Sharpe {m_b.get('sharpe_ratio')}, MDD {m_b.get('max_drawdown')}%"
             )
-
-        return {
-            "answer": answer,
-            "educational_concepts": educational_concepts,
-            "suggested_followups": [
-                "Which portfolio had the lower maximum drawdown?",
-                "How does the Sharpe ratio identify the more efficient strategy?",
-                "What changes would make Portfolio B more balanced?"
-            ]
-        }
-
-    # 6. Default general financial education response
-    else:
-        educational_concepts = ["Portfolio Construction", "Risk Management", "Asset Allocation"]
-        portfolio_info = ""
-        if cagr is not None and vol is not None:
-            portfolio_info = f"\n\n*Referencing your current simulation: CAGR = {cagr}%, Volatility = {vol}%, Sharpe Ratio = {sharpe}, Risk Level = {risk_cat}.*"
-
         answer = (
-            f"### Educational Analysis for: \"{question}\"\n\n"
-            "In modern portfolio management, every decision involves a trade-off between **expected return** and **downside risk**.\n\n"
-            "**Core Concepts to Keep in Mind:**\n"
-            "• **Asset Classes**: Stocks provide long-term wealth compounding; Gold acts as a monetary store of value and inflation hedge; Mutual funds offer diversified sector or index baskets; Forex accounts for currency hedging; and Crypto represents high-beta speculative growth.\n"
-            "• **The Sharpe Ratio**: This metric answers the question: *'Is the extra return worth the extra volatility?'* A Sharpe ratio above 1.0 is generally considered good, while below 0.5 suggests you are taking significant volatility for modest gains.\n"
-            "• **Value at Risk (VaR 95%)**: Represents the expected threshold loss that won't be exceeded 95% of the time over a chosen time horizon.\n"
-            "• **Virtual Simulation Advantage**: By testing hypothetical allocations in Assetra, you can observe drawdowns and correlation effects before making any real-world decisions."
-            + portfolio_info
+            "### Evaluating Hypothetical Scenarios\n\n"
+            "When comparing strategies, **one factor to evaluate is** risk-adjusted return (**Sharpe Ratio**) alongside **Max Drawdown** rather than raw return alone. "
+            "**You may want to consider** whether a strategy's historical dips match your comfort horizon."
+            + comp_lines
+            + (f"\n\n{portfolio_block}" if portfolio_block else "")
         )
         return {
-            "answer": answer,
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
             "educational_concepts": educational_concepts,
-            "suggested_followups": followups
+            "suggested_followups": [
+                "Why does Sharpe ratio matter more than raw return?",
+                "How does Gold affect drawdown?",
+            ],
         }
+
+    # 6. General grounded response
+    educational_concepts = ["Portfolio Metrics", "Risk Management", "Educational Simulation"]
+    answer = (
+        f"### Educational Analysis: \"{question}\"\n\n"
+        "In quantitative portfolio analysis, **one factor to evaluate is** how your asset weights balance expected compounding against volatility, VaR, and drawdown. "
+        "**You may want to consider** testing small weight adjustments in the Portfolio Simulator to see how HHI concentration and risk contributions shift.\n\n"
+        + (portfolio_block or "")
+        + (f"\n\n{time_block}" if time_block else "")
+    )
+    return {
+        "answer": ensure_required_closing(answer),
+        "mode": "offline",
+        "educational_concepts": educational_concepts,
+        "suggested_followups": [
+            "Why is my portfolio considered risky?",
+            "How does diversification work?",
+            "Summarize my Time ROI activity metrics.",
+        ],
+    }
+
+
+def _build_gemini_payload(
+    question: str,
+    grounding_context: str,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    """Construct Gemini generateContent / streamGenerateContent JSON payload with capped history."""
+    sys_text = SYSTEM_INSTRUCTION
+    if grounding_context:
+        sys_text = f"{SYSTEM_INSTRUCTION}\n\n=== VERIFIED ASSETRA DATA CONTEXT ===\n{grounding_context}"
+
+    contents: List[Dict[str, Any]] = []
+    capped = (history or [])[-MAX_HISTORY_MESSAGES:]
+    for msg in capped:
+        role = "model" if msg.get("role") == "assistant" else "user"
+        text = (msg.get("content") or "").strip()
+        if text:
+            contents.append({"role": role, "parts": [{"text": text}]})
+
+    contents.append({"role": "user", "parts": [{"text": question}]})
+
+    return {
+        "system_instruction": {"parts": [{"text": sys_text}]},
+        "contents": contents,
+        "generationConfig": {
+            "temperature": 0.3,
+            "maxOutputTokens": 900,
+        },
+    }
 
 
 async def answer_financial_query(
     question: str,
     portfolio_ctx: Optional[Dict[str, Any]] = None,
     scenario_ctx: Optional[Dict[str, Any]] = None,
-    asset_ctx: Optional[str] = None
+    asset_ctx: Optional[str] = None,
+    time_roi_ctx: Optional[Dict[str, Any]] = None,
+    history: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """
-    Main entry point: Attempts Gemini API call if key is present;
-    otherwise falls back smoothly to the intelligent rule-based educational engine.
+    Generate a conversational response using Gemini API via backend .env key,
+    or gracefully fall back to the offline rule-based engine without exposing raw errors.
     """
-    api_key = os.getenv("GEMINI_API_KEY", "") or GEMINI_API_KEY
+    if is_advisory_or_guarantee_request(question):
+        return _build_refusal_response(question, portfolio_ctx)
+
+    api_key = get_gemini_api_key()
     if not api_key:
-        logger.info("No GEMINI_API_KEY provided. Utilizing Assetra Intelligent Educational Engine.")
-        return generate_intelligent_educational_response(question, portfolio_ctx, scenario_ctx, asset_ctx)
+        logger.info("No GEMINI_API_KEY configured; using Offline mode.")
+        return generate_intelligent_educational_response(
+            question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+        )
+
+    grounding = build_grounding_context(portfolio_ctx, time_roi_ctx, scenario_ctx, asset_ctx)
+    payload = _build_gemini_payload(question, grounding, history)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
 
     try:
-        # Build prompt with quantitative context
-        context_str = ""
-        if portfolio_ctx:
-            context_str += f"\n[User Portfolio Data (Calculated via NumPy/Pandas)]:\n{json.dumps(portfolio_ctx, indent=2)}"
-        if scenario_ctx:
-            context_str += f"\n[Scenario Comparison Data]:\n{json.dumps(scenario_ctx, indent=2)}"
-        if asset_ctx:
-            context_str += f"\n[Selected Asset]: {asset_ctx}"
-
-        user_content = f"{context_str}\n\n[User Question]:\n{question}"
-
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        payload = {
-            "system_instruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
-            "contents": [{"parts": [{"text": user_content}]}],
-            "generationConfig": {
-                "temperature": 0.4,
-                "maxOutputTokens": 1000,
-            }
-        }
-
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code == 200:
                 data = resp.json()
                 text = data["candidates"][0]["content"]["parts"][0]["text"]
                 return {
-                    "answer": text,
-                    "educational_concepts": ["Modern Portfolio Theory", "Risk-Return Tradeoff", "Educational Simulation"],
+                    "answer": ensure_required_closing(text),
+                    "mode": "gemini",
+                    "educational_concepts": ["Portfolio Analytics", "Risk-Return Tradeoff", "Educational Tutor"],
                     "suggested_followups": [
-                        "How can I optimize this portfolio's Sharpe ratio?",
-                        "What is the impact of adding 15% gold?",
-                        "Explain the difference between CAGR and simple average return."
-                    ]
+                        "Why is that risky for my current allocation?",
+                        "What factors help evaluate diversification?",
+                        "How does my Time ROI compare this week?",
+                    ],
                 }
-            else:
-                logger.warning(f"Gemini API returned status {resp.status_code}: {resp.text}")
-                return generate_intelligent_educational_response(question, portfolio_ctx, scenario_ctx, asset_ctx)
-    except Exception as e:
-        logger.error(f"Error calling Gemini API: {e}. Falling back to internal engine.")
-        return generate_intelligent_educational_response(question, portfolio_ctx, scenario_ctx, asset_ctx)
+            logger.warning(f"Gemini API unavailable (status {resp.status_code}); falling back to Offline mode.")
+    except Exception as exc:
+        logger.warning(f"Gemini request failed ({type(exc).__name__}); falling back to Offline mode.")
+
+    return generate_intelligent_educational_response(
+        question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+    )
+
+
+async def stream_financial_query(
+    question: str,
+    portfolio_ctx: Optional[Dict[str, Any]] = None,
+    scenario_ctx: Optional[Dict[str, Any]] = None,
+    asset_ctx: Optional[str] = None,
+    time_roi_ctx: Optional[Dict[str, Any]] = None,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> AsyncGenerator[Dict[str, Any], None]:
+    """
+    Async generator yielding streaming word/token events:
+    - {'type': 'meta', 'mode': 'gemini'|'offline', 'concepts': [...], 'followups': [...]}
+    - {'type': 'chunk', 'text': '...'}
+    - {'type': 'done', 'mode': ..., 'answer': ..., 'concepts': [...], 'followups': [...]}
+    """
+    if is_advisory_or_guarantee_request(question):
+        res = _build_refusal_response(question, portfolio_ctx)
+        yield {
+            "type": "meta",
+            "mode": res["mode"],
+            "concepts": res["educational_concepts"],
+            "followups": res["suggested_followups"],
+        }
+        for token in re.findall(r"\S+\s*", res["answer"]):
+            yield {"type": "chunk", "text": token}
+            await asyncio.sleep(0.012)
+        yield {
+            "type": "done",
+            "mode": res["mode"],
+            "answer": res["answer"],
+            "concepts": res["educational_concepts"],
+            "followups": res["suggested_followups"],
+        }
+        return
+
+    api_key = get_gemini_api_key()
+    concepts = ["Portfolio Analytics", "Risk-Return Tradeoff", "Educational Tutor"]
+    followups = [
+        "Why is that risky for my current allocation?",
+        "How can I evaluate diversification?",
+        "Summarize my Time ROI metrics.",
+    ]
+
+    if api_key:
+        grounding = build_grounding_context(portfolio_ctx, time_roi_ctx, scenario_ctx, asset_ctx)
+        payload = _build_gemini_payload(question, grounding, history)
+        stream_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key={api_key}"
+        accumulated = ""
+        meta_sent = False
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                async with client.stream("POST", stream_url, json=payload) as resp:
+                    if resp.status_code == 200:
+                        meta_sent = True
+                        yield {
+                            "type": "meta",
+                            "mode": "gemini",
+                            "concepts": concepts,
+                            "followups": followups,
+                        }
+                        async for line in resp.aiter_lines():
+                            if not line or not line.startswith("data:"):
+                                continue
+                            raw_json = line[5:].strip()
+                            if not raw_json or raw_json == "[DONE]":
+                                continue
+                            try:
+                                event_obj = json.loads(raw_json)
+                                piece = event_obj["candidates"][0]["content"]["parts"][0]["text"]
+                            except Exception:
+                                continue
+                            if piece:
+                                accumulated += piece
+                                for token in re.findall(r"\S+\s*", piece) or [piece]:
+                                    yield {"type": "chunk", "text": token}
+                        if accumulated.strip():
+                            final_text = ensure_required_closing(accumulated)
+                            if len(final_text) > len(accumulated.strip()):
+                                extra = final_text[len(accumulated.strip()):]
+                                for token in re.findall(r"\S+\s*", extra):
+                                    yield {"type": "chunk", "text": token}
+                            yield {
+                                "type": "done",
+                                "mode": "gemini",
+                                "answer": final_text,
+                                "concepts": concepts,
+                                "followups": followups,
+                            }
+                            return
+                    else:
+                        logger.warning(
+                            f"Gemini stream returned status {resp.status_code}; using Offline fallback."
+                        )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(f"Gemini stream failed ({type(exc).__name__}); using Offline fallback.")
+            if meta_sent and accumulated.strip():
+                final_text = ensure_required_closing(accumulated)
+                yield {
+                    "type": "done",
+                    "mode": "gemini",
+                    "answer": final_text,
+                    "concepts": concepts,
+                    "followups": followups,
+                }
+                return
+
+    # Fallback: Offline rule-based streaming word-by-word
+    fallback = generate_intelligent_educational_response(
+        question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+    )
+    yield {
+        "type": "meta",
+        "mode": "offline",
+        "concepts": fallback["educational_concepts"],
+        "followups": fallback["suggested_followups"],
+    }
+    for token in re.findall(r"\S+\s*", fallback["answer"]):
+        yield {"type": "chunk", "text": token}
+        await asyncio.sleep(0.015)
+
+    yield {
+        "type": "done",
+        "mode": "offline",
+        "answer": fallback["answer"],
+        "concepts": fallback["educational_concepts"],
+        "followups": fallback["suggested_followups"],
+    }

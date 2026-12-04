@@ -110,19 +110,93 @@ export const api = {
     return res.json();
   },
 
-  // AI Assistant
+  // AI Assistant & Conversations
   async askAI(question, context = {}) {
     const res = await fetch(`${API_BASE}/assistant/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         question,
+        conversation_id: context.conversationId || null,
+        portfolio_id: context.portfolio?.id || null,
         portfolio_context: context.portfolio || null,
         scenario_context: context.scenario || null,
         asset_context: context.asset || null
       })
     });
-    if (!res.ok) throw new Error('AI assistant response error');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'AI assistant response error' }));
+      throw new Error(err.detail || 'AI assistant response error');
+    }
+    return res.json();
+  },
+
+  async streamAI({ question, conversationId = null, portfolio = null, scenario = null, asset = null, signal, onEvent }) {
+    const res = await fetch(`${API_BASE}/assistant/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
+        question,
+        conversation_id: conversationId,
+        portfolio_id: portfolio?.id || null,
+        portfolio_context: portfolio || null,
+        scenario_context: scenario || null,
+        asset_context: asset || null
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Unable to process chat message right now.' }));
+      throw new Error(err.detail || 'Unable to process chat message right now.');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const ev = JSON.parse(jsonStr);
+          if (onEvent) onEvent(ev);
+        } catch {
+          // ignore partial JSON parse errors
+        }
+      }
+    }
+  },
+
+  async getConversations() {
+    const res = await fetch(`${API_BASE}/assistant/conversations`);
+    if (!res.ok) throw new Error('Failed to load conversations');
+    return res.json();
+  },
+
+  async createConversation() {
+    const res = await fetch(`${API_BASE}/assistant/conversations`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to create conversation');
+    return res.json();
+  },
+
+  async getConversation(id) {
+    const res = await fetch(`${API_BASE}/assistant/conversations/${id}`);
+    if (!res.ok) throw new Error('Failed to load conversation');
+    return res.json();
+  },
+
+  async deleteConversation(id) {
+    const res = await fetch(`${API_BASE}/assistant/conversations/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete conversation');
     return res.json();
   },
 

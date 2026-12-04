@@ -362,25 +362,52 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '13-scenario-comparison.png'), fullPage: true });
   });
 
-  test('10. AI Assistant page: type and send question, verify AI response', async ({ page }) => {
+  test('10. AI Assistant page: streaming chat, Offline mode badge, follow-up history, Copy & grounding', async ({ page }) => {
     await acceptAdvisoryConsent(page);
     await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
     await expect(page).toHaveURL(/\/assistant$/);
 
     await expect(page.getByRole('heading', { name: 'Assetra AI Educational Tutor' })).toBeVisible();
 
-    const question = 'How does adding gold reduce overall portfolio volatility?';
+    // Start a fresh conversation via New chat
+    await page.getByTestId('new-chat-btn').click();
+
     const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
-    await chatInput.fill(question);
+
+    // Turn 1: Cryptocurrency risk (observe streaming + Stop button + Offline mode badge)
+    const q1 = 'What are the risks of investing heavily in cryptocurrency?';
+    await chatInput.fill(q1);
     await page.getByRole('button', { name: 'Ask', exact: true }).click();
 
-    // User bubble & AI answer appear
-    await expect(page.locator('p', { hasText: question }).first()).toBeVisible();
-    await expect(page.getByText(/Gold/i).nth(1)).toBeVisible({ timeout: 20000 });
-    await expect(page.getByText('Explore Follow-ups:').last()).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('p', { hasText: q1 }).first()).toBeVisible();
+    // Stop button or typing indicator briefly renders during SSE streaming; wait for completion
+    await expect(page.getByTestId('offline-mode-badge').first()).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText(/365-Day Volatility Scaling/i).last()).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Assetra provides educational and simulated insights, not guaranteed investment advice.').last()).toBeVisible({ timeout: 20000 });
 
-    await page.waitForTimeout(500);
+    // Turn 2: Follow-up relying on conversation history ("Why is that risky?")
+    const q2 = 'Why is that risky?';
+    await chatInput.fill(q2);
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+
+    await expect(page.locator('p', { hasText: q2 }).last()).toBeVisible();
+    // Second assistant reply resolves "that" from Turn 1 crypto discussion and grounds in active portfolio numbers
+    const assistantBubbles = page.getByTestId('chat-msg-assistant');
+    await expect(assistantBubbles.last()).toContainText(/Building on our earlier discussion|cryptocurrency/i, { timeout: 20000 });
+    await expect(assistantBubbles.last()).toContainText(/Volatility:/i, { timeout: 20000 });
+
+    // Test Copy button on latest answer
+    const copyBtn = assistantBubbles.last().getByTestId('copy-answer-btn');
+    await expect(copyBtn).toBeVisible();
+    await copyBtn.click();
+
+    await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '14-ai-assistant-chat.png'), fullPage: false });
+
+    // Reload page and verify SQLite conversation history restores cleanly
+    await page.reload();
+    await expect(page.locator('p', { hasText: q1 }).first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('p', { hasText: q2 }).first()).toBeVisible({ timeout: 15000 });
   });
 
   test('11. Settings page: Sync Live Market Data & Review Consent Gate', async ({ page }) => {
@@ -401,5 +428,40 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByText('Advisory Consent Gate')).toBeVisible();
     await expect(page.getByTestId('consent-accept-btn')).toBeDisabled();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '16-settings-review-consent.png'), fullPage: true });
+  });
+
+  test('12. AI Assistant: New chat, Stop button while streaming & polite refusal of buy tips', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+
+    // Click New chat to start clean conversation
+    await page.getByTestId('new-chat-btn').click();
+    const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
+
+    // Ask forbidden "tell me what to buy" request -> polite refusal without buy/sell tips
+    const buyReq = 'Tell me what to buy right now for guaranteed returns';
+    await chatInput.fill(buyReq);
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+
+    // Stop button should appear during streaming (or complete smoothly)
+    const assistantMsg = page.getByTestId('chat-msg-assistant').last();
+    await expect(assistantMsg).toContainText(/Educational Boundaries/i, { timeout: 20000 });
+    await expect(assistantMsg).toContainText(/One factor to evaluate is/i);
+    await expect(assistantMsg).toContainText(/You may want to consider/i);
+    await expect(assistantMsg).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.');
+    await expect(assistantMsg).toContainText('Offline mode');
+
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '17-ai-chatbot-refusal-new-chat.png'), fullPage: false });
+
+    // Verify Stop button interrupts a long streaming reply
+    await page.getByTestId('new-chat-btn').click();
+    await chatInput.fill('Explain diversification and Sharpe ratio and volatility in detail');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    const stopBtn = page.getByTestId('stop-stream-btn');
+    await expect(stopBtn).toBeVisible({ timeout: 5000 });
+    await stopBtn.click();
+    await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible({ timeout: 5000 });
   });
 });
