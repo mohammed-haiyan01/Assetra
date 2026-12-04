@@ -88,12 +88,12 @@ def is_advisory_or_guarantee_request(question: str) -> bool:
     """Detect requests asking for direct trade tips (what to buy/sell) or guaranteed returns."""
     q = (question or "").lower()
     patterns = [
-        r"\btell me what to buy\b",
-        r"\bwhat should i buy\b",
-        r"\bwhat to buy\b",
-        r"\bwhich (stock|stocks|coin|crypto|fund|etf|asset)s? (should i |to )?(buy|pick|invest in)\b",
-        r"\bshould i (buy|sell)\b",
-        r"\bwhat to sell\b",
+        r"\btell me what to (buy|trade|sell)\b",
+        r"\bwhat should i (buy|trade|sell)\b",
+        r"\bwhat to (buy|trade|sell|invest)\b",
+        r"\bwhich (stock|stocks|coin|crypto|fund|etf|asset)s? (should i |to )?(buy|pick|trade|invest in)\b",
+        r"\bshould i (buy|sell|trade)\b",
+        r"\bwhere (should i |to )invest\b",
         r"\bgive me (a )?(stock|trade|crypto|hot) tip\b",
         r"\bguarantee(d)?\b",
         r"\bsure shot\b",
@@ -294,6 +294,47 @@ def generate_intelligent_educational_response(
 
     portfolio_block = _format_portfolio_snapshot(portfolio_ctx)
     time_block = _format_time_roi_snapshot(time_roi_ctx)
+
+    # 0. Natural greetings & "what to do now" navigation help
+    stripped_alpha = re.sub(r"[^a-z\s]", "", q_lower).strip()
+    if stripped_alpha in {"hi", "hello", "hey", "ji", "hola", "namaste", "good morning", "good afternoon", "good evening", "yo"}:
+        answer = (
+            "### Hello! Ready to Explore Your Assetra Data\n\n"
+            "I can explain your simulated multi-asset portfolio risk, diversification, scenario trade-offs, and weekly Time ROI metrics.\n\n"
+            "• **Try asking**: *\"Why is my portfolio considered risky?\"*, *\"How does adding gold reduce volatility?\"*, or *\"Summarize my Time ROI activity metrics.\"*\n\n"
+            + (portfolio_block + "\n\n" if portfolio_block else "")
+            + (time_block if time_block else "")
+        )
+        return {
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
+            "educational_concepts": ["Getting Started", "Portfolio Metrics", "Time ROI"],
+            "suggested_followups": [
+                "Why is my portfolio considered risky?",
+                "What are the risks of investing heavily in cryptocurrency?",
+                "Summarize my Time ROI activity metrics.",
+            ],
+        }
+
+    if any(k in q_lower for k in ("what to do", "whay to do", "how to use", "what next", "guide me")):
+        answer = (
+            "### What You Can Explore Next in Assetra\n\n"
+            "• **One factor to evaluate is** your risk contribution breakdown on the **Risk Analysis** page (Sharpe, 1-Day VaR, and Pearson correlation matrix).\n"
+            "• **You may want to consider** adjusting asset weights or switching to **₹ / $ direct-amount mode** in **Portfolio Simulator** to see how HHI changes.\n"
+            "• Compare conservative vs. growth baskets in **Scenario Comparison**, or log coding/learning hours in **Time ROI**.\n\n"
+            + (portfolio_block + "\n\n" if portfolio_block else "")
+            + (time_block if time_block else "")
+        )
+        return {
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
+            "educational_concepts": ["Workflow Guide", "Risk Analysis", "Time ROI"],
+            "suggested_followups": [
+                "Why is my portfolio considered risky?",
+                "How does diversification work?",
+                "Summarize my Time ROI activity metrics.",
+            ],
+        }
 
     # Resolve short follow-up questions using prior conversation context
     is_followup = bool(history) and (

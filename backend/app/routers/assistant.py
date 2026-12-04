@@ -14,6 +14,7 @@ from ..schemas import (
     AIConversationSummary,
     AIMessageItem,
 )
+from ..services import ai_advisor
 from ..services.ai_advisor import (
     MAX_HISTORY_MESSAGES,
     MAX_MESSAGE_LENGTH,
@@ -176,6 +177,19 @@ def _save_assistant_message(
         db.commit()
     finally:
         db.close()
+
+
+@router.get("/status")
+def assistant_status():
+    has_key = bool(ai_advisor.get_gemini_api_key())
+    return {
+        "gemini_key_present": has_key,
+        "fallback_hint": (
+            "GEMINI_API_KEY detected in backend/.env; if responses show Offline mode, the key's Google Cloud project may lack Gemini Developer API free-tier access or quota."
+            if has_key
+            else "No GEMINI_API_KEY set in backend/.env; running in built-in Offline mode."
+        ),
+    }
 
 
 @router.get("/conversations", response_model=List[AIConversationSummary])

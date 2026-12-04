@@ -176,6 +176,12 @@ export const api = {
     }
   },
 
+  async getAssistantStatus() {
+    const res = await fetch(`${API_BASE}/assistant/status`);
+    if (!res.ok) return { gemini_key_present: false, fallback_hint: '' };
+    return res.json();
+  },
+
   async getConversations() {
     const res = await fetch(`${API_BASE}/assistant/conversations`);
     if (!res.ok) throw new Error('Failed to load conversations');

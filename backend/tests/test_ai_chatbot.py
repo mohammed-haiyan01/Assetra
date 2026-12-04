@@ -279,3 +279,24 @@ def test_07_streaming_sse_word_by_word_and_persistence(monkeypatch):
     assert r_hist.json()["messages"][1]["content"] == done_ev["answer"]
 
     _req("DELETE", f"/api/assistant/conversations/{conv_id}")
+
+
+def test_08_greetings_what_to_trade_and_status_endpoint(monkeypatch):
+    """Verify natural greeting, 'what to trade' refusal, and /api/assistant/status diagnostic endpoint."""
+    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "")
+
+    r_status = _req("GET", "/api/assistant/status")
+    assert r_status.status_code == 200
+    assert r_status.json()["gemini_key_present"] is False
+
+    r_hi = _req("POST", "/api/assistant/chat", json={"question": "hi"})
+    assert r_hi.status_code == 200
+    assert "Hello!" in r_hi.json()["answer"]
+    assert r_hi.json()["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
+    _req("DELETE", f"/api/assistant/conversations/{r_hi.json()['conversation_id']}")
+
+    r_trade = _req("POST", "/api/assistant/chat", json={"question": "what to trade"})
+    assert r_trade.status_code == 200
+    assert "Educational Boundaries" in r_trade.json()["answer"]
+    assert "one factor to evaluate is" in r_trade.json()["answer"].lower()
+    _req("DELETE", f"/api/assistant/conversations/{r_trade.json()['conversation_id']}")

@@ -60,10 +60,12 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   const [copiedId, setCopiedId] = useState(null);
   const [chatError, setChatError] = useState('');
   const [lastMode, setLastMode] = useState('offline');
+  const [offlineHint, setOfflineHint] = useState('');
 
   const abortRef = useRef(null);
   const messagesEndRef = useRef(null);
   const handledInitialRef = useRef('');
+  const userActedRef = useRef(false);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -95,10 +97,12 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
     }
   };
 
-  const openConversation = async (convId) => {
+  const openConversation = async (convId, isUserAction = true) => {
+    if (isUserAction) userActedRef.current = true;
     try {
       setChatError('');
       const detail = await api.getConversation(convId);
+      if (!isUserAction && userActedRef.current) return;
       setActiveConvId(detail.id);
       if (detail.messages && detail.messages.length > 0) {
         setMessages(detail.messages);
@@ -108,6 +112,7 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
         setMessages([WELCOME_MESSAGE]);
       }
     } catch {
+      if (!isUserAction && userActedRef.current) return;
       setActiveConvId(null);
       setMessages([WELCOME_MESSAGE]);
     }
@@ -116,13 +121,16 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   useEffect(() => {
     let mounted = true;
     (async () => {
+      api.getAssistantStatus().then((st) => {
+        if (mounted && st?.fallback_hint) setOfflineHint(st.fallback_hint);
+      }).catch(() => {});
       const list = await loadConversationsList();
-      if (!mounted) return;
+      if (!mounted || userActedRef.current) return;
       if (initialPrompt && initialPrompt.trim() !== '') return;
       if (activeConvId && list.some((c) => c.id === activeConvId)) {
-        await openConversation(activeConvId);
+        await openConversation(activeConvId, false);
       } else if (list.length > 0 && !activeConvId) {
-        await openConversation(list[0].id);
+        await openConversation(list[0].id, false);
       }
     })();
     return () => {
@@ -142,6 +150,7 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   }, [initialPrompt]);
 
   const handleNewChat = async () => {
+    userActedRef.current = true;
     if (streaming && abortRef.current) {
       abortRef.current.abort();
     }
@@ -190,6 +199,7 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   };
 
   const handleSendMessage = async (queryText, overrideConvId = undefined) => {
+    userActedRef.current = true;
     const text = (queryText !== undefined ? queryText : inputQuery).trim();
     if (!text || streaming) return;
 
@@ -402,6 +412,7 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
                 {lastMode === 'offline' && (
                   <span
                     data-testid="offline-mode-badge"
+                    title={offlineHint || 'Running in built-in Offline mode'}
                     className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35"
                   >
                     <WifiOff className="w-2.5 h-2.5" />
