@@ -11,7 +11,7 @@ from .seed_data import (
     ensure_default_portfolio,
     ensure_default_time_activities,
 )
-from .routers import assets, market, risk, simulations, scenarios, assistant, time_roi
+from .routers import assets, market, risk, simulations, scenarios, assistant, time_roi, ml
 
 # Upgrade schema cleanly if needed, then create tables
 ensure_schema_upgraded(engine)
@@ -40,6 +40,7 @@ app.include_router(simulations.router)
 app.include_router(scenarios.router)
 app.include_router(assistant.router)
 app.include_router(time_roi.router)
+app.include_router(ml.router)
 
 
 @app.on_event("startup")

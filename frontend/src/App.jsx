@@ -15,6 +15,7 @@ import TimeROIView from './views/TimeROIView';
 import ProductivityView from './views/ProductivityView';
 import AdvisoryConsentView from './views/AdvisoryConsentView';
 import LoginView from './views/LoginView';
+import MLInsightsView from './views/MLInsightsView';
 import { api } from './services/api';
 
 const ROUTE_TO_TAB = {
@@ -25,6 +26,7 @@ const ROUTE_TO_TAB = {
   '/scenarios': 'scenarios',
   '/time-roi': 'time-roi',
   '/productivity': 'productivity',
+  '/ml-insights': 'ml-insights',
   '/assistant': 'assistant',
   '/learning': 'learning',
   '/settings': 'settings',
@@ -330,6 +332,15 @@ export default function App() {
                       savedSimulations={savedSimulations}
                       currentPortfolio={currentPortfolio}
                       onNavigatePath={(path) => navigate(path)}
+                      onAskAI={handleAskAIWithContext}
+                    />
+                  }
+                />
+                <Route
+                  path="/ml-insights"
+                  element={
+                    <MLInsightsView
+                      assets={assets}
                       onAskAI={handleAskAIWithContext}
                     />
                   }

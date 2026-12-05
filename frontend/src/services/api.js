@@ -249,5 +249,21 @@ export const api = {
     const res = await fetch(`${API_BASE}/time-roi/reset`, { method: 'POST' });
     if (!res.ok) throw new Error('Failed to reset activities');
     return res.json();
+  },
+
+  // Machine Learning Insights
+  async getMLRiskClusters() {
+    const res = await fetch(`${API_BASE}/ml/risk-clusters`);
+    if (!res.ok) throw new Error('Failed to load ML risk clusters');
+    return res.json();
+  },
+
+  async getMLVolatilityForecast(symbol = 'RELIANCE') {
+    const res = await fetch(`${API_BASE}/ml/volatility-forecast?symbol=${encodeURIComponent(symbol)}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to run volatility forecast' }));
+      throw new Error(err.detail || 'Failed to run volatility forecast');
+    }
+    return res.json();
   }
 };

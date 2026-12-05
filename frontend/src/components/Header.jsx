@@ -20,6 +20,7 @@ export default function Header({
     scenarios: 'What-If Scenario Comparison',
     'time-roi': 'Time ROI & Compounding',
     productivity: 'Productivity Dashboard',
+    'ml-insights': 'Machine Learning Insights',
     assistant: 'AI Financial Assistant & Tutor',
     learning: 'Financial Learning Center',
     settings: 'Platform Settings & Preferences',

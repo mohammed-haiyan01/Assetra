@@ -71,6 +71,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
       { label: 'Scenario Comparison', url: /\/scenarios$/, heading: 'What-If Scenario Comparison' },
       { label: 'Time ROI', url: /\/time-roi$/, heading: 'Time ROI & Compounding' },
       { label: 'Productivity', url: /\/productivity$/, heading: 'Productivity Dashboard' },
+      { label: 'ML Insights', url: /\/ml-insights$/, heading: 'Machine Learning Insights' },
       { label: 'AI Assistant', url: /\/assistant$/, heading: 'AI Financial Assistant & Tutor', shot: '07-ai-assistant.png' },
       { label: 'Financial Learning', url: /\/learning$/, heading: 'Financial Learning Center' },
       { label: 'Settings', url: /\/settings$/, heading: 'Platform Settings & Preferences' },
@@ -463,5 +464,39 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(stopBtn).toBeVisible({ timeout: 5000 });
     await stopBtn.click();
     await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible({ timeout: 5000 });
+  });
+
+  test('13. ML Insights page: K-Means cluster scatter chart/table, silhouette k=2..6 & walk-forward volatility forecast', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'ML Insights', exact: true }).click();
+    await expect(page).toHaveURL(/\/ml-insights$/);
+
+    await expect(page.getByRole('heading', { name: 'ML Insights: Risk Clustering & Volatility Forecasting' })).toBeVisible();
+    await expect(page.getByTestId('ml-educational-note')).toHaveText(
+      'Educational ML models trained on historical data. Not predictions you can rely on and not financial advice.'
+    );
+
+    // Feature 1: Silhouette k=2..6, scatter chart & cluster table
+    await expect(page.getByTestId('silhouette-scores-grid')).toBeVisible();
+    await expect(page.getByTestId('silhouette-scores-grid')).toContainText('k = 2');
+    await expect(page.getByTestId('silhouette-scores-grid')).toContainText('k = 6');
+    await expect(page.getByTestId('ml-cluster-scatter-chart')).toBeVisible();
+    await expect(page.getByTestId('ml-cluster-table')).toBeVisible();
+    await expect(page.getByTestId('ml-cluster-table')).toContainText('Lower risk');
+    await expect(page.getByTestId('ml-cluster-table')).toContainText('Higher risk');
+
+    // Feature 2: Forecast metrics, baseline comparison & chart
+    await expect(page.getByTestId('forecast-baseline-verdict')).toBeVisible();
+    await expect(page.getByTestId('forecast-metrics-grid')).toBeVisible();
+    await expect(page.getByTestId('forecast-metrics-grid')).toContainText('Ridge Model MAE');
+    await expect(page.getByTestId('forecast-metrics-grid')).toContainText('Baseline MAE');
+    await expect(page.getByTestId('ml-forecast-chart')).toBeVisible();
+
+    // Switch asset selector to BTC and verify chart/metrics refresh cleanly
+    await page.getByTestId('forecast-asset-select').selectOption('BTC');
+    await expect(page.getByTestId('ml-forecast-chart')).toContainText('BTC', { timeout: 15000 });
+
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '18-ml-insights.png'), fullPage: true });
   });
 });
