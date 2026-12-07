@@ -581,6 +581,16 @@ def seed_database_if_empty(db: Session, force_synthetic: bool = False):
     required_categories = {"Indian Stocks", "US Stocks", "Gold", "Mutual Funds", "Forex", "Cryptocurrencies"}
 
     if len(existing) > 0 and required_categories.issubset(categories_present):
+        # Upgrade existing 1Y DB cache to 5Y history automatically when real assets have < 400 points
+        use_offline = force_synthetic or (os.getenv("ASSETRA_OFFLINE_SEED") == "1")
+        if not use_offline:
+            real_count = sum(1 for a in existing if (a.data_source or "synthetic") == "real")
+            total_hist = db.query(HistoricalPrice).count()
+            avg_len = total_hist / max(len(existing), 1)
+            if real_count > 0 and avg_len < 400:
+                _populate_assets(db, force_refresh=True, force_synthetic=False)
+                return
+
         # Ensure GOLD_SGB metadata reflects renamed benchmark & derivation note
         gold_sgb = db.query(Asset).filter(Asset.symbol == "GOLD_SGB").first()
         gold_seed = next((a for a in SEED_ASSETS if a["symbol"] == "GOLD_SGB"), None)

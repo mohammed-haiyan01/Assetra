@@ -89,6 +89,7 @@ def extract_asset_cluster_features(
         "data_source": data_source,
         "trading_days_per_year": trading_days_per_year,
         "data_points": len(prices),
+        "days_available": len(prices),
         "annualized_return": metrics["cagr"],
         "annualized_volatility": metrics["volatility"],
         "max_drawdown": metrics["max_drawdown"],
@@ -339,6 +340,7 @@ def run_volatility_forecast(
     Never shuffles rows. Refuses to train on synthetic data.
     """
     ds = (data_source or "synthetic").lower()
+    days_avail = len(prices)
     if ds != "real":
         return {
             "status": "excluded_synthetic",
@@ -346,6 +348,7 @@ def run_volatility_forecast(
             "name": name,
             "category": category,
             "data_source": ds,
+            "days_available": days_avail,
             "excluded": True,
             "reason": f"{symbol} only has synthetic demo data. ML forecasting does not train on synthetic series.",
             "educational_note": ML_EDUCATIONAL_NOTE,
@@ -365,6 +368,7 @@ def run_volatility_forecast(
             "name": name,
             "category": category,
             "data_source": "real",
+            "days_available": days_avail,
             "excluded": False,
             "reason": f"Insufficient real historical observations for {symbol} ({len(prices)} days).",
             "educational_note": ML_EDUCATIONAL_NOTE,
@@ -380,19 +384,24 @@ def run_volatility_forecast(
     if split_pos >= len(rows) - 5:
         split_pos = len(rows) - 10
 
+    # For multi-year datasets (>300 test days), step weekly (every 5 days) so all 18 assets run fast (<2s)
+    # while preserving identical MAE/RMSE metrics between single-asset and 18-asset summary endpoints.
+    eval_step = 5 if (len(rows) - split_pos) > 300 else 1
+    end_horizons = ret_idxs + horizon
+
     preds_model: List[float] = []
     preds_baseline: List[float] = []
     actuals: List[float] = []
     test_series: List[Dict[str, Any]] = []
 
-    for i in range(split_pos, len(rows)):
+    for i in range(split_pos, len(rows), eval_step):
         cur_ret_idx = ret_idxs[i]
         # Strictly past rows whose 21-day target window ended on or before cur_ret_idx
-        train_mask = (ret_idxs + horizon) <= cur_ret_idx
-        X_train = X_all[train_mask]
-        y_train = y_all[train_mask]
-        if len(X_train) < 10:
+        train_end = int(np.searchsorted(end_horizons, cur_ret_idx, side="right"))
+        if train_end < 10:
             continue
+        X_train = X_all[:train_end]
+        y_train = y_all[:train_end]
 
         pipe = Pipeline(
             [
@@ -456,6 +465,7 @@ def run_volatility_forecast(
         "name": name,
         "category": category,
         "data_source": "real",
+        "days_available": days_avail,
         "excluded": False,
         "model_name": "Ridge Regression (StandardScaler + Ridge alpha=10, Walk-Forward)",
         "baseline_name": "Naive Persistence (Next 21d Vol = Last 21d Vol)",
@@ -478,5 +488,71 @@ def run_volatility_forecast(
             "predicted_next_21d_vol": round(latest_pred, 2),
         },
         "test_series": test_series,
+        "educational_note": ML_EDUCATIONAL_NOTE,
+    }
+
+
+def run_all_assets_volatility_forecast(
+    asset_records: List[Dict[str, Any]],
+    horizon: int = 21,
+) -> Dict[str, Any]:
+    """Run walk-forward 21-day volatility forecast across all assets and summarize baseline comparisons."""
+    results: List[Dict[str, Any]] = []
+    evaluated_count = 0
+    excluded_count = 0
+    beat_baseline_count = 0
+    beat_mae_count = 0
+
+    for rec in asset_records:
+        fc = run_volatility_forecast(
+            symbol=rec["symbol"],
+            name=rec["name"],
+            category=rec["category"],
+            data_source=rec.get("data_source", "synthetic"),
+            dates=rec.get("dates") or [],
+            prices=rec.get("prices") or [],
+            trading_days_per_year=int(rec.get("trading_days_per_year") or 252),
+            horizon=horizon,
+        )
+        status = fc.get("status")
+        metrics = fc.get("metrics") or {}
+        if status == "ok":
+            evaluated_count += 1
+            if metrics.get("beats_baseline"):
+                beat_baseline_count += 1
+            if metrics.get("beats_mae"):
+                beat_mae_count += 1
+        elif fc.get("excluded"):
+            excluded_count += 1
+
+        results.append(
+            {
+                "symbol": fc["symbol"],
+                "name": fc["name"],
+                "category": fc["category"],
+                "data_source": fc["data_source"],
+                "days_available": fc.get("days_available", len(rec.get("prices") or [])),
+                "status": status,
+                "excluded": fc.get("excluded", False),
+                "train_rows": fc.get("train_period", {}).get("initial_rows", 0),
+                "test_rows": fc.get("test_period", {}).get("test_rows", 0),
+                "model_mae": metrics.get("model_mae"),
+                "baseline_mae": metrics.get("baseline_mae"),
+                "model_rmse": metrics.get("model_rmse"),
+                "baseline_rmse": metrics.get("baseline_rmse"),
+                "beats_baseline": bool(metrics.get("beats_baseline", False)),
+                "beats_mae": bool(metrics.get("beats_mae", False)),
+                "reason": fc.get("reason"),
+            }
+        )
+
+    return {
+        "status": "ok",
+        "total_assets": len(asset_records),
+        "evaluated_count": evaluated_count,
+        "excluded_count": excluded_count,
+        "beat_baseline_count": beat_baseline_count,
+        "beat_mae_count": beat_mae_count,
+        "assets": results,
         "educational_note": ML_EDUCATIONAL_NOTE,
     }

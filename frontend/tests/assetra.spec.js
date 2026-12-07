@@ -476,7 +476,18 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
       'Educational ML models trained on historical data. Not predictions you can rely on and not financial advice.'
     );
 
-    // Feature 1: Silhouette k=2..6, scatter chart & cluster table
+    // "How to read this" plain-language panel
+    const guidePanel = page.getByTestId('ml-how-to-read-panel');
+    await expect(guidePanel).toBeVisible();
+    await expect(guidePanel).toContainText('How to read this');
+    await expect(guidePanel).toContainText('K-Means');
+    await expect(guidePanel).toContainText('Silhouette Score');
+    await expect(guidePanel).toContainText('Ridge Regression');
+    await expect(guidePanel).toContainText('Naive Baseline');
+    await expect(guidePanel).toContainText('MAE');
+    await expect(guidePanel).toContainText('RMSE');
+
+    // Feature 1: Silhouette k=2..6, scatter chart & cluster table (showing days available)
     await expect(page.getByTestId('silhouette-scores-grid')).toBeVisible();
     await expect(page.getByTestId('silhouette-scores-grid')).toContainText('k = 2');
     await expect(page.getByTestId('silhouette-scores-grid')).toContainText('k = 6');
@@ -484,13 +495,24 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByTestId('ml-cluster-table')).toBeVisible();
     await expect(page.getByTestId('ml-cluster-table')).toContainText('Lower risk');
     await expect(page.getByTestId('ml-cluster-table')).toContainText('Higher risk');
+    await expect(page.getByTestId('ml-cluster-table')).toContainText('days');
 
-    // Feature 2: Forecast metrics, baseline comparison & chart
+    // Feature 2: Forecast metrics, baseline comparison, chart & 18-asset summary table
     await expect(page.getByTestId('forecast-baseline-verdict')).toBeVisible();
     await expect(page.getByTestId('forecast-metrics-grid')).toBeVisible();
     await expect(page.getByTestId('forecast-metrics-grid')).toContainText('Ridge Model MAE');
     await expect(page.getByTestId('forecast-metrics-grid')).toContainText('Baseline MAE');
     await expect(page.getByTestId('ml-forecast-chart')).toBeVisible();
+    await expect(page.getByTestId('ml-forecast-chart')).toContainText('History:');
+
+    const summaryBar = page.getByTestId('ml-all-forecast-summary');
+    await expect(summaryBar).toBeVisible({ timeout: 20000 });
+    await expect(summaryBar).toContainText(/Beat Baseline: \d+ \/ 18 assets/);
+
+    const allTable = page.getByTestId('ml-all-forecast-table');
+    await expect(allTable).toContainText('RELIANCE');
+    await expect(allTable).toContainText('BTC');
+    await expect(allTable).toContainText('days');
 
     // Switch asset selector to BTC and verify chart/metrics refresh cleanly
     await page.getByTestId('forecast-asset-select').selectOption('BTC');

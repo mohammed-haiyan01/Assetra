@@ -61,9 +61,11 @@ def _rows_from_price_pairs(symbol: str, pairs: List[Tuple[str, float]], decimals
     return records
 
 
-def _fetch_yfinance_series(ticker: str, period: str = "1y") -> List[Tuple[str, float]]:
+def _fetch_yfinance_series(ticker: str, period: str = "5y") -> List[Tuple[str, float]]:
     import yfinance as yf
     df = yf.Ticker(ticker).history(period=period, auto_adjust=True)
+    if (df is None or df.empty or "Close" not in df.columns) and period != "1y":
+        df = yf.Ticker(ticker).history(period="1y", auto_adjust=True)
     if df is None or df.empty or "Close" not in df.columns:
         return []
     pairs = []
@@ -73,9 +75,9 @@ def _fetch_yfinance_series(ticker: str, period: str = "1y") -> List[Tuple[str, f
     return pairs
 
 
-def _fetch_mfapi_series(scheme_code: str, days_limit: int = 365) -> List[Tuple[str, float]]:
+def _fetch_mfapi_series(scheme_code: str, days_limit: int = 1825) -> List[Tuple[str, float]]:
     url = f"https://api.mfapi.in/mf/{scheme_code}"
-    resp = httpx.get(url, timeout=10.0)
+    resp = httpx.get(url, timeout=12.0)
     if resp.status_code != 200:
         return []
     data = resp.json().get("data", [])
@@ -112,8 +114,8 @@ def _fetch_coingecko_series(coin_id: str, days: int = 365) -> List[Tuple[str, fl
 
 def fetch_real_asset_history(symbol: str) -> Optional[Tuple[List[dict], str]]:
     """
-    Attempts to fetch 1Y historical data from real sources.
-    Returns (records, provider_name) or None if unavailable.
+    Attempts to fetch up to 5Y historical data from real sources (falls back gracefully to shorter
+    windows if a provider limits range). Returns (records, provider_name) or None if unavailable.
     """
     cfg = REAL_DATA_SOURCES.get(symbol)
     if not cfg:

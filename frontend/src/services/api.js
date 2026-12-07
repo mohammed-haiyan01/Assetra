@@ -265,5 +265,11 @@ export const api = {
       throw new Error(err.detail || 'Failed to run volatility forecast');
     }
     return res.json();
+  },
+
+  async getMLVolatilityForecastAll() {
+    const res = await fetch(`${API_BASE}/ml/volatility-forecast-all`);
+    if (!res.ok) throw new Error('Failed to run multi-asset volatility forecast summary');
+    return res.json();
   }
 };

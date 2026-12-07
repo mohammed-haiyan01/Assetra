@@ -7,7 +7,8 @@ import {
   XCircle,
   Layers,
   Activity,
-  Database
+  Database,
+  BookOpen
 } from 'lucide-react';
 import {
   ScatterChart,
@@ -41,18 +42,31 @@ export default function MLInsightsView({ assets = [], onAskAI }) {
   const [forecastLoading, setForecastLoading] = useState(true);
   const [forecastError, setForecastError] = useState('');
 
+  const [allForecastData, setAllForecastData] = useState(null);
+  const [allForecastLoading, setAllForecastLoading] = useState(true);
+
   useEffect(() => {
     let active = true;
     (async () => {
       setClustersLoading(true);
+      setAllForecastLoading(true);
       setClustersError('');
       try {
-        const res = await api.getMLRiskClusters();
-        if (active) setClustersData(res);
+        const [clustersRes, allFcRes] = await Promise.all([
+          api.getMLRiskClusters(),
+          api.getMLVolatilityForecastAll().catch(() => null)
+        ]);
+        if (active) {
+          setClustersData(clustersRes);
+          setAllForecastData(allFcRes);
+        }
       } catch (err) {
         if (active) setClustersError(err.message || 'Failed to compute ML risk clusters.');
       } finally {
-        if (active) setClustersLoading(false);
+        if (active) {
+          setClustersLoading(false);
+          setAllForecastLoading(false);
+        }
       }
     })();
     return () => {
@@ -128,6 +142,55 @@ export default function MLInsightsView({ assets = [], onAskAI }) {
           Educational ML models trained on historical data. Not predictions you can rely on and not financial advice.
         </span>
       </div>
+
+      {/* Plain-Language "How to read this" Guide */}
+      <section
+        data-testid="ml-how-to-read-panel"
+        className="glass-card rounded-2xl p-5 border border-[#7C3AED]/30 bg-[#0B1914]/90 space-y-3"
+      >
+        <div className="flex items-center gap-2 border-b border-emerald-950 pb-2.5">
+          <BookOpen className="w-4 h-4 text-[#7C3AED]" />
+          <h3 className="text-sm font-bold text-slate-100">How to read this</h3>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+          <div className="p-3 rounded-xl bg-[#07110D]/80 border border-emerald-950 space-y-1">
+            <span className="font-bold text-violet-300 block">K-Means Clustering</span>
+            <p className="text-slate-400 leading-relaxed">
+              Automatically groups assets that behaved similarly (return, volatility, max drop, Nifty link) into Lower, Moderate, and Higher risk buckets.
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-[#07110D]/80 border border-emerald-950 space-y-1">
+            <span className="font-bold text-violet-300 block">Silhouette Score</span>
+            <p className="text-slate-400 leading-relaxed">
+              Rates how neatly separated the risk groups are from -1 to +1 (higher means tighter, clearer clusters), tested for k = 2 to 6.
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-[#07110D]/80 border border-emerald-950 space-y-1">
+            <span className="font-bold text-violet-300 block">Ridge Regression</span>
+            <p className="text-slate-400 leading-relaxed">
+              A linear forecasting model that blends past volatility, return, and drawdown signals while shrinking noisy weights so it does not overfit.
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-[#07110D]/80 border border-emerald-950 space-y-1">
+            <span className="font-bold text-violet-300 block">Naive Baseline</span>
+            <p className="text-slate-400 leading-relaxed">
+              The simplest benchmark: &ldquo;next month&apos;s volatility equals last month&apos;s volatility.&rdquo; An ML model only adds value when it beats this rule.
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-[#07110D]/80 border border-emerald-950 space-y-1">
+            <span className="font-bold text-violet-300 block">MAE (Mean Absolute Error)</span>
+            <p className="text-slate-400 leading-relaxed">
+              The average forecast mistake in volatility percentage points (lower is better). Treats every miss equally.
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-[#07110D]/80 border border-emerald-950 space-y-1">
+            <span className="font-bold text-violet-300 block">RMSE (Root Mean Squared Error)</span>
+            <p className="text-slate-400 leading-relaxed">
+              Similar to MAE, but squares errors first so big forecast misses count more heavily (lower is better).
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* FEATURE 1: ASSET RISK CLUSTERS (K-MEANS) */}
       <section className="glass-card rounded-2xl p-5 border border-[#7C3AED]/35 space-y-5">
@@ -337,7 +400,7 @@ export default function MLInsightsView({ assets = [], onAskAI }) {
                     <th className="py-2.5 px-3">Ann. Volatility</th>
                     <th className="py-2.5 px-3">Max Drawdown</th>
                     <th className="py-2.5 px-3">Nifty 50 Corr</th>
-                    <th className="py-2.5 px-3">Calendar / Source</th>
+                    <th className="py-2.5 px-3">Days / Calendar / Source</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-emerald-950/60 font-mono">
@@ -365,7 +428,7 @@ export default function MLInsightsView({ assets = [], onAskAI }) {
                         <td className="py-2.5 px-3 text-rose-400">{row.max_drawdown}%</td>
                         <td className="py-2.5 px-3 text-slate-200">{row.nifty_correlation}</td>
                         <td className="py-2.5 px-3 text-[11px] text-slate-400">
-                          {row.trading_days_per_year}d • <DataSourceBadge dataSource={row.data_source} compact />
+                          <span className="text-slate-200">{row.days_available ?? row.data_points} days</span> • {row.trading_days_per_year}d • <DataSourceBadge dataSource={row.data_source} compact />
                         </td>
                       </tr>
                     );
@@ -527,7 +590,7 @@ export default function MLInsightsView({ assets = [], onAskAI }) {
                     Walk-Forward Test Period: Predicted vs Actual Next-21-Day Volatility ({forecastData.symbol})
                   </h4>
                   <span className="text-[11px] font-mono text-slate-400">
-                    Train: {forecastData.train_period.start} → {forecastData.train_period.end} ({forecastData.train_period.initial_rows} rows) | Test: {forecastData.test_period.start} → {forecastData.test_period.end} ({forecastData.test_period.test_rows} walk-forward steps)
+                    Train: {forecastData.train_period.start} → {forecastData.train_period.end} ({forecastData.train_period.initial_rows} rows) | Test: {forecastData.test_period.start} → {forecastData.test_period.end} ({forecastData.test_period.test_rows} walk-forward steps) | History: {forecastData.days_available} days
                   </span>
                 </div>
 
@@ -563,6 +626,112 @@ export default function MLInsightsView({ assets = [], onAskAI }) {
             </div>
           </>
         )}
+
+        {/* All-18-Asset Volatility Forecast Summary Table */}
+        <div className="pt-4 border-t border-emerald-950 space-y-3" data-testid="ml-all-forecast-table">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-slate-100">
+                All 18 Assets: Walk-Forward Forecast vs Naive Baseline Summary
+              </h4>
+              <p className="text-xs text-slate-400">
+                Click any asset row to inspect its detailed test-period chart above.
+              </p>
+            </div>
+
+            {allForecastData && (
+              <div
+                data-testid="ml-all-forecast-summary"
+                className="flex flex-wrap items-center gap-2 text-xs font-mono"
+              >
+                <span className="px-3 py-1.5 rounded-xl bg-[#7C3AED]/20 text-violet-200 border border-[#7C3AED]/45 font-bold">
+                  Beat Baseline: {allForecastData.beat_baseline_count} / {allForecastData.evaluated_count} assets
+                </span>
+                {allForecastData.excluded_count > 0 && (
+                  <span className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                    {allForecastData.excluded_count} Excluded (Synthetic)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {allForecastLoading ? (
+            <div className="py-6 text-center text-xs text-slate-400">
+              Evaluating walk-forward volatility forecasts across all 18 assets...
+            </div>
+          ) : allForecastData?.assets ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-[11px] uppercase font-mono text-slate-400 border-b border-emerald-950">
+                  <tr>
+                    <th className="py-2.5 px-3">Asset</th>
+                    <th className="py-2.5 px-3">Class</th>
+                    <th className="py-2.5 px-3">History Days</th>
+                    <th className="py-2.5 px-3">Model MAE</th>
+                    <th className="py-2.5 px-3">Baseline MAE</th>
+                    <th className="py-2.5 px-3">Beat Baseline?</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-950/60 font-mono">
+                  {allForecastData.assets.map((row) => {
+                    const isSelected = row.symbol === selectedSymbol;
+                    return (
+                      <tr
+                        key={row.symbol}
+                        onClick={() => setSelectedSymbol(row.symbol)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected ? 'bg-[#7C3AED]/15' : 'hover:bg-emerald-950/25'
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 font-bold text-slate-100">
+                          {row.symbol}
+                          <span className="font-sans font-normal text-[11px] text-slate-400 block">{row.name}</span>
+                        </td>
+                        <td className="py-2.5 px-3 font-sans text-slate-300">{row.category}</td>
+                        <td className="py-2.5 px-3 text-slate-200">
+                          {row.days_available} days
+                          <span className="ml-2">
+                            <DataSourceBadge dataSource={row.data_source} compact />
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-violet-300 font-bold">
+                          {row.model_mae != null ? `${row.model_mae}%` : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-300">
+                          {row.baseline_mae != null ? `${row.baseline_mae}%` : '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {row.excluded ? (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                              Excluded (Demo)
+                            </span>
+                          ) : row.status !== 'ok' ? (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">
+                              Insufficient
+                            </span>
+                          ) : row.beats_baseline ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/35">
+                              Yes
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/35">
+                              No
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-rose-950/40 text-xs text-rose-300">
+              Could not load 18-asset summary table.
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );

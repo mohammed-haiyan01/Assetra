@@ -14,6 +14,7 @@ from app.services.ml_engine import (
     ML_EDUCATIONAL_NOTE,
     build_volatility_dataset,
     extract_asset_cluster_features,
+    run_all_assets_volatility_forecast,
     run_asset_risk_clustering,
     run_volatility_forecast,
 )
@@ -187,4 +188,48 @@ def test_04_ml_endpoints_on_live_db():
         f"Model MAE={f_body['metrics']['model_mae']}% RMSE={f_body['metrics']['model_rmse']}% | "
         f"Baseline MAE={f_body['metrics']['baseline_mae']}% RMSE={f_body['metrics']['baseline_rmse']}% | "
         f"beats_baseline={f_body['metrics']['beats_baseline']}"
+    )
+
+
+def test_05_all_18_assets_forecast_summary_and_5y_history():
+    """Verify 18-asset summary endpoint, 5y history day counts, beat-baseline counts, and synthetic exclusion."""
+    from datetime import datetime, timedelta
+    rng = np.random.default_rng(12)
+    n_days = 240
+    base = datetime(2025, 6, 1)
+    dates = [(base + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(n_days)]
+    p = [100.0]
+    for _ in range(n_days - 1):
+        p.append(p[-1] * (1.0 + float(rng.normal(0.0003, 0.01))))
+
+    synth_mix = run_all_assets_volatility_forecast(
+        [
+            {"symbol": "R1", "name": "Real 1", "category": "Indian Stocks", "data_source": "real", "trading_days_per_year": 252, "dates": dates, "prices": p},
+            {"symbol": "S1", "name": "Synth 1", "category": "Gold", "data_source": "synthetic", "trading_days_per_year": 252, "dates": dates, "prices": p},
+        ]
+    )
+    assert synth_mix["total_assets"] == 2
+    assert synth_mix["evaluated_count"] == 1
+    assert synth_mix["excluded_count"] == 1
+    assert synth_mix["assets"][0]["days_available"] == n_days
+    assert synth_mix["assets"][1]["excluded"] is True
+
+    # Live 18-asset endpoint verification
+    r_all = _req("GET", "/api/ml/volatility-forecast-all")
+    assert r_all.status_code == 200
+    body = r_all.json()
+    assert body["total_assets"] == 18
+    assert len(body["assets"]) == 18
+    assert body["evaluated_count"] >= 15
+
+    # Confirm 5-year history (>1000 days) is loaded on real equities/crypto
+    by_sym = {row["symbol"]: row for row in body["assets"]}
+    assert by_sym["RELIANCE"]["days_available"] > 1000
+    assert by_sym["BTC"]["days_available"] > 1500
+
+    expected_beat = sum(1 for r in body["assets"] if r["status"] == "ok" and r["beats_baseline"])
+    assert body["beat_baseline_count"] == expected_beat
+    print(
+        f"\n[LIVE DB 18-ASSET SUMMARY] Beat Baseline: {body['beat_baseline_count']} / {body['evaluated_count']} "
+        f"(excluded: {body['excluded_count']})"
     )

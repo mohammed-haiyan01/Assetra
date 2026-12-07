@@ -3,7 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Asset, HistoricalPrice
-from ..services.ml_engine import run_asset_risk_clustering, run_volatility_forecast
+from ..services.ml_engine import (
+    run_all_assets_volatility_forecast,
+    run_asset_risk_clustering,
+    run_volatility_forecast,
+)
 
 router = APIRouter(prefix="/api/ml", tags=["Machine Learning"])
 
@@ -77,3 +81,24 @@ def get_volatility_forecast(
         trading_days_per_year=asset.trading_days_per_year or 252,
         horizon=21,
     )
+
+
+@router.get("/volatility-forecast-all")
+def get_volatility_forecast_all(db: Session = Depends(get_db)):
+    """Run chronological walk-forward 21-day volatility forecast across all 18 assets."""
+    assets = db.query(Asset).order_by(Asset.id.asc()).all()
+    records = []
+    for a in assets:
+        dates, prices, src = _load_asset_series(a, db)
+        records.append(
+            {
+                "symbol": a.symbol,
+                "name": a.name,
+                "category": a.category,
+                "data_source": src,
+                "trading_days_per_year": a.trading_days_per_year or 252,
+                "dates": dates,
+                "prices": prices,
+            }
+        )
+    return run_all_assets_volatility_forecast(records, horizon=21)
