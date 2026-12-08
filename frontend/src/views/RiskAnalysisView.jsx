@@ -18,6 +18,8 @@ import {
 } from 'recharts';
 import RiskBadge from '../components/RiskBadge';
 import DataSourceBadge from '../components/DataSourceBadge';
+import { HowToReadPanel, InfoTooltip, StatusChip } from '../components/HelpUI';
+import { getStatusChip, METRIC_EXPLANATIONS, PAGE_GUIDES } from '../config/uiExplanations';
 import { api } from '../services/api';
 import { formatMoney } from '../utils/formatters';
 
@@ -125,12 +127,24 @@ export default function RiskAnalysisView({
         </div>
       )}
 
+      <HowToReadPanel guide={PAGE_GUIDES.risk} />
+
       {/* Quantitative Risk Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="glass-card rounded-2xl p-5 border border-slate-800">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span className="uppercase font-semibold tracking-wider">Annualized Volatility</span>
-            <Percent className="w-4 h-4 text-amber-400" />
+          <div className="flex items-center justify-between gap-1 text-xs text-slate-300 mb-1">
+            <span className="flex items-center gap-1.5">
+              <span className="uppercase font-semibold tracking-wider">Annualized Volatility</span>
+              <InfoTooltip
+                definition={METRIC_EXPLANATIONS.volatility.definition}
+                hint={METRIC_EXPLANATIONS.volatility.hint}
+                testId="risk-tooltip-volatility"
+              />
+            </span>
+            <StatusChip {...(() => {
+              const c = getStatusChip('annualized_volatility', metrics.annualized_volatility);
+              return { status: c.label, tone: c.tone, rule: c.rule };
+            })()} />
           </div>
           <span className="text-2xl font-bold font-mono text-slate-100">{metrics.annualized_volatility}%</span>
           <div className="mt-3 w-full bg-slate-800 h-2 rounded-full overflow-hidden">
@@ -140,49 +154,79 @@ export default function RiskAnalysisView({
             />
           </div>
           <span className="text-[11px] text-slate-400 block mt-2">
-            Annualized portfolio standard deviation from covariance matrix.
+            {METRIC_EXPLANATIONS.volatility.plain}
           </span>
         </div>
 
         <div className="glass-card rounded-2xl p-5 border border-slate-800">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span className="uppercase font-semibold tracking-wider">1-Day VaR (95%)</span>
-            <TrendingDown className="w-4 h-4 text-rose-400" />
+          <div className="flex items-center justify-between gap-1 text-xs text-slate-300 mb-1">
+            <span className="flex items-center gap-1.5">
+              <span className="uppercase font-semibold tracking-wider">1-Day VaR (95%)</span>
+              <InfoTooltip
+                definition={METRIC_EXPLANATIONS.var_95.definition}
+                hint={METRIC_EXPLANATIONS.var_95.hint}
+                testId="risk-tooltip-var95"
+              />
+            </span>
+            <StatusChip {...(() => {
+              const c = getStatusChip('var_95', metrics.var_95);
+              return { status: c.label, tone: c.tone, rule: c.rule };
+            })()} />
           </div>
           <span className="text-2xl font-bold font-mono text-rose-400">{metrics.var_95}%</span>
           <span className="text-xs font-mono text-slate-300 block mt-1">
             ≈ {formatMoney(riskData?.var_95_amount || 0, baseCcy)} Virtual Capital
           </span>
           <span className="text-[11px] text-slate-400 block mt-2">
-            Statistical daily loss limit at 95% confidence level.
+            {METRIC_EXPLANATIONS.var_95.plain}
           </span>
         </div>
 
         <div className="glass-card rounded-2xl p-5 border border-slate-800">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span className="uppercase font-semibold tracking-wider">Concentration (HHI)</span>
-            <Layers className="w-4 h-4 text-cyan-400" />
+          <div className="flex items-center justify-between gap-1 text-xs text-slate-300 mb-1">
+            <span className="flex items-center gap-1.5">
+              <span className="uppercase font-semibold tracking-wider">Concentration (HHI)</span>
+              <InfoTooltip
+                definition={METRIC_EXPLANATIONS.hhi.definition}
+                hint={METRIC_EXPLANATIONS.hhi.hint}
+                testId="risk-tooltip-hhi"
+              />
+            </span>
+            <StatusChip {...(() => {
+              const c = getStatusChip('herfindahl_index', metrics.herfindahl_index);
+              return { status: c.label, tone: c.tone, rule: c.rule };
+            })()} />
           </div>
           <span className="text-2xl font-bold font-mono text-slate-100">{metrics.herfindahl_index}</span>
           <span className="text-xs font-semibold text-emerald-400 block mt-1">
-            {riskData?.concentration_level || 'Well Diversified'}
+            {riskData?.concentration_level || 'Well Diversified'} (Score: {metrics.diversification_score}/100)
           </span>
           <span className="text-[11px] text-slate-400 block mt-2">
-            Diversification Score: {metrics.diversification_score}/100
+            {METRIC_EXPLANATIONS.hhi.plain}
           </span>
         </div>
 
         <div className="glass-card rounded-2xl p-5 border border-slate-800">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-            <span className="uppercase font-semibold tracking-wider">Sharpe Ratio</span>
-            <ShieldAlert className="w-4 h-4 text-emerald-400" />
+          <div className="flex items-center justify-between gap-1 text-xs text-slate-300 mb-1">
+            <span className="flex items-center gap-1.5">
+              <span className="uppercase font-semibold tracking-wider">Sharpe Ratio</span>
+              <InfoTooltip
+                definition={METRIC_EXPLANATIONS.sharpe_ratio.definition}
+                hint={METRIC_EXPLANATIONS.sharpe_ratio.hint}
+                testId="risk-tooltip-sharpe"
+              />
+            </span>
+            <StatusChip {...(() => {
+              const c = getStatusChip('sharpe_ratio', metrics.sharpe_ratio);
+              return { status: c.label, tone: c.tone, rule: c.rule };
+            })()} />
           </div>
           <span className="text-2xl font-bold font-mono text-emerald-400">{metrics.sharpe_ratio}</span>
           <span className="text-xs text-slate-300 block mt-1">
             Benchmark Rf: 6.50%
           </span>
           <span className="text-[11px] text-slate-400 block mt-2">
-            Excess return per unit of total volatility.
+            {METRIC_EXPLANATIONS.sharpe_ratio.plain}
           </span>
         </div>
       </div>

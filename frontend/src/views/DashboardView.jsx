@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Wallet,
   TrendingUp,
@@ -8,7 +8,9 @@ import {
   Sparkles,
   ArrowUpRight,
   ArrowDownRight,
-  ChevronRight
+  ChevronRight,
+  Star,
+  TrendingDown
 } from 'lucide-react';
 import {
   AreaChart,
@@ -24,9 +26,28 @@ import {
 import MetricCard from '../components/MetricCard';
 import RiskBadge from '../components/RiskBadge';
 import DataSourceBadge from '../components/DataSourceBadge';
-import { CATEGORY_COLORS, formatMoney, formatNativeAssetPrice, currencySymbol } from '../utils/formatters';
+import { HowToReadPanel, InfoTooltip, StatusChip } from '../components/HelpUI';
+import {
+  getStatusChip,
+  METRIC_EXPLANATIONS,
+  PAGE_GUIDES
+} from '../config/uiExplanations';
+import {
+  LiveStreamControls,
+  LivePriceValue,
+  LiveMetaRow,
+  WatchlistStarButton
+} from '../components/LivePriceComponents';
+import { useLiveQuotes } from '../context/LiveQuotesContext';
+import {
+  CATEGORY_COLORS,
+  formatMoney,
+  currencySymbol,
+  computeLivePortfolioSummary
+} from '../utils/formatters';
 
 export default function DashboardView({
+  assets = [],
   portfolio,
   marketOverview,
   savedSimulations,
@@ -34,8 +55,29 @@ export default function DashboardView({
   onSelectPortfolio,
   onAskAI
 }) {
+  const { quotes, fxRateUsdInr, watchlist, registerScreenSymbols } = useLiveQuotes();
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      return localStorage.getItem('assetra_dashboard_mode') === 'beginner' ? 'beginner' : 'detailed';
+    } catch {
+      return 'detailed';
+    }
+  });
+  const handleSetViewMode = (mode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('assetra_dashboard_mode', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const isBeginner = viewMode === 'beginner';
   const baseCcy = portfolio?.currency || 'INR';
   const ccySym = currencySymbol(baseCcy);
+  const displayPortfolioName =
+    portfolio?.name === 'Test Verified Portfolio'
+      ? 'Balanced Starter Portfolio'
+      : portfolio?.name || 'Balanced Starter Portfolio';
 
   const metrics = portfolio?.metrics || {
     expected_cagr: 0,
@@ -61,8 +103,66 @@ export default function DashboardView({
   const backtestData = portfolio?.backtest_series || [];
   const allocations = portfolio?.allocations || [];
 
+  useEffect(() => {
+    const syms = [
+      ...allocations.map((a) => a.symbol),
+      ...(marketOverview?.top_gainers || []).map((g) => g.symbol),
+      ...watchlist
+    ];
+    registerScreenSymbols(syms);
+  }, [allocations, marketOverview, watchlist, registerScreenSymbols]);
+
+  const assetMap = {};
+  (assets || []).forEach((a) => {
+    assetMap[a.symbol] = a;
+  });
+
+  const liveSummary = computeLivePortfolioSummary(allocations, quotes, baseCcy, fxRateUsdInr);
+  const todayPos = liveSummary.todayPnlAmount >= 0;
+
+  const volChip = getStatusChip('annualized_volatility', metrics.annualized_volatility);
+  const divChip = getStatusChip('diversification_score', metrics.diversification_score);
+  const sharpeChip = getStatusChip('sharpe_ratio', metrics.sharpe_ratio);
+  const mddChip = getStatusChip('max_drawdown', metrics.max_drawdown);
+  const varChip = getStatusChip('var_95', metrics.var_95);
+
   return (
     <div className="space-y-6">
+      {/* Live Stream Bar & Controls */}
+      <LiveStreamControls />
+
+      {/* Beginner / Detailed Switcher + How to Read Guide */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0B1914] border border-emerald-900/60"
+          role="group"
+          aria-label="Dashboard detail level"
+        >
+          <button
+            type="button"
+            data-testid="dashboard-mode-beginner"
+            onClick={() => handleSetViewMode('beginner')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              isBeginner ? 'bg-[#10B981] text-[#07110D]' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Beginner
+          </button>
+          <button
+            type="button"
+            data-testid="dashboard-mode-detailed"
+            onClick={() => handleSetViewMode('detailed')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              !isBeginner ? 'bg-[#10B981] text-[#07110D]' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Detailed
+          </button>
+        </div>
+
+        <HowToReadPanel guide={PAGE_GUIDES.dashboard} />
+      </div>
+
       {/* Top Banner */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-navy-900 to-cyan-950/40 border border-emerald-500/20">
         <div>
@@ -74,7 +174,7 @@ export default function DashboardView({
             <DataSourceBadge dataSource={portfolio?.has_synthetic_data ? 'synthetic' : 'real'} />
           </div>
           <h2 className="text-xl font-bold text-slate-100 mt-1">
-            {portfolio?.name || 'Global 6-Asset Balanced Portfolio'}
+            {displayPortfolioName}
           </h2>
           <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">
             Simulated portfolio across {categoryData.length} asset classes computed in Python/NumPy with FX normalization and native asset calendars.
@@ -99,63 +199,279 @@ export default function DashboardView({
         </div>
       </div>
 
-      {/* Primary Metric Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* Primary Metric Grid (Beginner shows the 5 core essentials; Detailed adds Sharpe, VaR, Breadth & full panels) */}
+      <div
+        data-testid="dashboard-primary-metrics"
+        className={`grid grid-cols-1 sm:grid-cols-2 ${isBeginner ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-4`}
+      >
         <MetricCard
-          title="Simulated Portfolio Value"
+          title="Backtest Portfolio Value"
+          plainDescription="Backtest: how your starting amount would have grown over the past 1 year using real historical prices"
+          tooltip={{
+            definition: METRIC_EXPLANATIONS.backtest_value.definition,
+            hint: METRIC_EXPLANATIONS.backtest_value.hint,
+            testId: 'tooltip-backtest-value'
+          }}
           value={formatMoney(totalVal, baseCcy)}
-          subtext={`Invested: ${formatMoney(initialAmt, baseCcy, 0)} | P&L: ${totalPnlAmt >= 0 ? '+' : ''}${formatMoney(totalPnlAmt, baseCcy)}`}
+          subtext={`Starting: ${formatMoney(initialAmt, baseCcy, 0)} | Backtest P&L: ${totalPnlAmt >= 0 ? '+' : ''}${formatMoney(totalPnlAmt, baseCcy)}`}
           icon={Wallet}
           badge={`${totalGainPct >= 0 ? '+' : ''}${totalGainPct.toFixed(2)}%`}
           badgeColor={totalGainPct >= 0 ? 'emerald' : 'rose'}
         />
         <MetricCard
-          title="Historical CAGR"
+          title="Growth (Yearly CAGR)"
+          plainDescription={METRIC_EXPLANATIONS.cagr.plain}
+          tooltip={{
+            definition: METRIC_EXPLANATIONS.cagr.definition,
+            hint: METRIC_EXPLANATIONS.cagr.hint,
+            testId: 'tooltip-cagr'
+          }}
           value={`${metrics.expected_cagr}%`}
-          subtext="Annualized Compound Return"
+          subtext="Average annual growth"
           icon={TrendingUp}
           badge="Backtest Return"
           badgeColor="cyan"
         />
         <MetricCard
-          title="Annualized Volatility"
+          title="Risk Level & Swings"
+          plainDescription={METRIC_EXPLANATIONS.volatility.plain}
+          tooltip={{
+            definition: METRIC_EXPLANATIONS.volatility.definition,
+            hint: METRIC_EXPLANATIONS.volatility.hint,
+            testId: 'tooltip-volatility'
+          }}
+          statusChip={volChip}
           value={`${metrics.annualized_volatility}%`}
-          subtext="Annual Standard Deviation"
+          subtext={metrics.risk_category}
           icon={Percent}
-          badge={metrics.risk_category}
-          badgeColor="amber"
         />
         <MetricCard
-          title="Diversification Score"
+          title="Diversification"
+          plainDescription={METRIC_EXPLANATIONS.diversification.plain}
+          tooltip={{
+            definition: METRIC_EXPLANATIONS.diversification.definition,
+            hint: METRIC_EXPLANATIONS.diversification.hint,
+            testId: 'tooltip-diversification'
+          }}
+          statusChip={divChip}
           value={`${metrics.diversification_score} / 100`}
-          subtext={`HHI Index: ${metrics.herfindahl_index ?? '0.18'}`}
+          subtext={`Concentration HHI: ${metrics.herfindahl_index ?? '0.18'}`}
           icon={ShieldAlert}
-          badge={metrics.diversification_score >= 70 ? 'Well Spread' : 'Concentrated'}
-          badgeColor={metrics.diversification_score >= 70 ? 'emerald' : 'amber'}
         />
+        {isBeginner && (
+          <MetricCard
+            title="Max Drawdown"
+            plainDescription={METRIC_EXPLANATIONS.max_drawdown.plain}
+            tooltip={{
+              definition: METRIC_EXPLANATIONS.max_drawdown.definition,
+              hint: METRIC_EXPLANATIONS.max_drawdown.hint,
+              testId: 'tooltip-max-drawdown'
+            }}
+            statusChip={mddChip}
+            value={`${metrics.max_drawdown}%`}
+            subtext="Worst historical dip"
+            icon={TrendingDown}
+          />
+        )}
       </div>
 
-      {/* Secondary Metrics Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="glass-card p-3.5 rounded-xl border border-slate-800">
-          <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Sharpe Ratio</span>
-          <span className="text-lg font-bold font-mono text-slate-100">{metrics.sharpe_ratio}</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Risk-adjusted return efficiency</span>
+      {/* In Beginner mode show Today's Value card prominently alongside Backtest, hide Detailed-only rows */}
+      {isBeginner ? (
+        <div
+          data-testid="dashboard-indicative-card"
+          className="glass-card rounded-2xl p-5 border border-emerald-500/25 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-400">
+                  Today&apos;s value (Indicative current value)
+                </span>
+                <InfoTooltip
+                  testId="value-difference-tooltip"
+                  definition="Why can Backtest and Today's value differ? Backtest shows how your starting amount would have grown over past history, while Today's value prices your current virtual units at the latest market quotes."
+                  hint="Both are hypothetical simulations, not guaranteed future returns."
+                />
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Today&apos;s value: your virtual holdings at the latest prices
+              </p>
+              <h3 className="text-2xl font-bold font-mono text-slate-100 mt-1">
+                {formatMoney(liveSummary.indicativeCurrentValue || initialAmt, baseCcy)}
+              </h3>
+            </div>
+            <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35">
+              Hypothetical simulation
+            </span>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between font-mono text-xs">
+            <span className="text-slate-400">Today&apos;s P&amp;L (Virtual Holdings)</span>
+            <span className={`font-bold ${todayPos ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {todayPos ? '+' : ''}{formatMoney(liveSummary.todayPnlAmount, baseCcy)} ({todayPos ? '+' : ''}{liveSummary.todayPnlPct.toFixed(2)}%)
+            </span>
+          </div>
         </div>
-        <div className="glass-card p-3.5 rounded-xl border border-slate-800">
-          <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Max Drawdown</span>
-          <span className="text-lg font-bold font-mono text-rose-400">{metrics.max_drawdown}%</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Peak-to-trough historical dip</span>
-        </div>
-        <div className="glass-card p-3.5 rounded-xl border border-slate-800">
-          <span className="text-[11px] text-slate-400 uppercase tracking-wider block">1-Day VaR (95%)</span>
-          <span className="text-lg font-bold font-mono text-amber-400">{metrics.var_95}%</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">95% statistical daily loss limit</span>
-        </div>
-        <div className="glass-card p-3.5 rounded-xl border border-slate-800">
-          <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Multi-Asset Breadth</span>
-          <span className="text-lg font-bold font-mono text-slate-100">{allocations.length} Positions</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Across {categoryData.length} asset classes</span>
+      ) : (
+        <>
+          {/* Secondary Metrics Bar (Detailed mode) */}
+          <div data-testid="dashboard-detailed-secondary" className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="glass-card p-3.5 rounded-xl border border-slate-800 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                  <span>Sharpe Ratio</span>
+                  <InfoTooltip
+                    definition={METRIC_EXPLANATIONS.sharpe_ratio.definition}
+                    hint={METRIC_EXPLANATIONS.sharpe_ratio.hint}
+                    testId="tooltip-sharpe"
+                  />
+                </span>
+                <StatusChip status={sharpeChip.label} tone={sharpeChip.tone} rule={sharpeChip.rule} />
+              </div>
+              <span className="text-lg font-bold font-mono text-slate-100 block">{metrics.sharpe_ratio}</span>
+              <span className="text-[10px] text-slate-400 block">{METRIC_EXPLANATIONS.sharpe_ratio.plain}</span>
+            </div>
+
+            <div className="glass-card p-3.5 rounded-xl border border-slate-800 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                  <span>Max Drawdown</span>
+                  <InfoTooltip
+                    definition={METRIC_EXPLANATIONS.max_drawdown.definition}
+                    hint={METRIC_EXPLANATIONS.max_drawdown.hint}
+                    testId="tooltip-max-drawdown"
+                  />
+                </span>
+                <StatusChip status={mddChip.label} tone={mddChip.tone} rule={mddChip.rule} />
+              </div>
+              <span className="text-lg font-bold font-mono text-rose-400 block">{metrics.max_drawdown}%</span>
+              <span className="text-[10px] text-slate-400 block">{METRIC_EXPLANATIONS.max_drawdown.plain}</span>
+            </div>
+
+            <div className="glass-card p-3.5 rounded-xl border border-slate-800 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                  <span>1-Day VaR (95%)</span>
+                  <InfoTooltip
+                    definition={METRIC_EXPLANATIONS.var_95.definition}
+                    hint={METRIC_EXPLANATIONS.var_95.hint}
+                    testId="tooltip-var95"
+                  />
+                </span>
+                <StatusChip status={varChip.label} tone={varChip.tone} rule={varChip.rule} />
+              </div>
+              <span className="text-lg font-bold font-mono text-amber-400 block">{metrics.var_95}%</span>
+              <span className="text-[10px] text-slate-400 block">{METRIC_EXPLANATIONS.var_95.plain}</span>
+            </div>
+
+            <div className="glass-card p-3.5 rounded-xl border border-slate-800 space-y-1">
+              <span className="text-[11px] text-slate-400 uppercase tracking-wider block">Multi-Asset Breadth</span>
+              <span className="text-lg font-bold font-mono text-slate-100 block">{allocations.length} Positions</span>
+              <span className="text-[10px] text-slate-400 block">Spread across {categoryData.length} asset classes</span>
+            </div>
+          </div>
+
+          {/* Indicative Live Portfolio Value & Watchlist Row */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div
+              data-testid="dashboard-indicative-card"
+              className="lg:col-span-5 glass-card rounded-2xl p-5 border border-emerald-500/25 flex flex-col justify-between gap-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-400">
+                      Today&apos;s value (Indicative current value)
+                    </span>
+                    <InfoTooltip
+                      testId="value-difference-tooltip"
+                      definition="Why can Backtest and Today's value look different? Backtest shows how your starting amount would have grown over past history, while Today's value marks your current virtual units at the latest quotes."
+                      hint="Both are hypothetical simulations, not financial advice."
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Today&apos;s value: your virtual holdings at the latest prices
+                  </p>
+                  <h3 className="text-2xl font-bold font-mono text-slate-100 mt-1">
+                    {formatMoney(liveSummary.indicativeCurrentValue || initialAmt, baseCcy)}
+                  </h3>
+                </div>
+                <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                  Hypothetical simulation
+                </span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between font-mono text-xs">
+                <span className="text-slate-400">Today&apos;s P&amp;L (Virtual Holdings)</span>
+                <span className={`font-bold ${todayPos ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {todayPos ? '+' : ''}{formatMoney(liveSummary.todayPnlAmount, baseCcy)} ({todayPos ? '+' : ''}{liveSummary.todayPnlPct.toFixed(2)}%)
+                </span>
+              </div>
+
+              <p className="text-[11px] text-slate-400">
+                Marked against latest fetched quotes and live USD/INR ({fxRateUsdInr.toFixed(2)}). Prices may be delayed. For education only.
+              </p>
+            </div>
+
+        <div
+          data-testid="dashboard-watchlist"
+          className="lg:col-span-7 glass-card rounded-2xl p-5 border border-slate-800 flex flex-col justify-between"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+              <h3 className="text-sm font-semibold text-slate-200">Saved Watchlist ({watchlist.length})</h3>
+            </div>
+            <button
+              onClick={() => onNavigate('assets')}
+              className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+            >
+              <span>Manage in Explore Assets</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {watchlist.length === 0 ? (
+            <div className="p-4 rounded-xl bg-slate-950/50 border border-slate-800 text-xs text-slate-400 text-center">
+              Your SQLite watchlist is empty. Star any asset in Explore Assets to track it here.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {watchlist.map((sym) => {
+                const asset = assetMap[sym];
+                const q = quotes[sym];
+                const chgPct = q?.change_pct ?? asset?.change_24h_pct ?? 0;
+                const pos = chgPct >= 0;
+                return (
+                  <div
+                    key={sym}
+                    data-testid={`watchlist-card-${sym}`}
+                    className="p-3 rounded-xl bg-slate-950/75 border border-slate-800/90 flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-xs text-slate-100">{sym}</span>
+                        <span className="text-[10px] text-slate-500 truncate">{asset?.category || q?.category || ''}</span>
+                      </div>
+                      <LivePriceValue
+                        symbol={sym}
+                        fallbackPrice={asset?.current_price || 0}
+                        currency={asset?.currency || q?.currency || 'INR'}
+                        category={asset?.category || q?.category || ''}
+                        className="text-sm font-bold text-slate-100 mt-0.5"
+                      />
+                      <LiveMetaRow symbol={sym} category={asset?.category || q?.category || ''} compact />
+                    </div>
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <WatchlistStarButton symbol={sym} />
+                      <span className={`text-[11px] font-mono font-semibold ${pos ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {pos ? '+' : ''}{Number(chgPct).toFixed(2)}%
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -289,16 +605,21 @@ export default function DashboardView({
                   <th className="py-2.5 px-3">Asset</th>
                   <th className="py-2.5 px-3">Class</th>
                   <th className="py-2.5 px-3 text-right">Weight</th>
-                  <th className="py-2.5 px-3 text-right">Spot Quote</th>
+                  <th className="py-2.5 px-3 text-right">Live Quote &amp; Freshness</th>
                   <th className="py-2.5 px-3 text-right">Quantity / Units</th>
                   <th className="py-2.5 px-3 text-right">Invested</th>
-                  <th className="py-2.5 px-3 text-right">Sim. Value</th>
-                  <th className="py-2.5 px-3 text-right">Sim. P&amp;L</th>
+                  <th className="py-2.5 px-3 text-right">Indicative Value</th>
+                  <th className="py-2.5 px-3 text-right">Today&apos;s P&amp;L</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 font-mono">
                 {allocations.map((al) => {
-                  const isPos = (al.profit_loss_amount || 0) >= 0;
+                  const holdingLive = liveSummary.perHolding[al.symbol] || {
+                    indicativeValue: al.simulated_current_value,
+                    todayPnl: 0,
+                    todayPnlPct: 0
+                  };
+                  const isPos = (holdingLive.todayPnl || 0) >= 0;
                   return (
                     <tr key={al.symbol} className="hover:bg-slate-900/50">
                       <td className="py-2.5 px-3">
@@ -312,7 +633,16 @@ export default function DashboardView({
                       </td>
                       <td className="py-2.5 px-3 text-right text-slate-200">{al.weight_pct}%</td>
                       <td className="py-2.5 px-3 text-right text-slate-300">
-                        {formatNativeAssetPrice(al.native_price, al.native_currency)}
+                        <div className="flex flex-col items-end">
+                          <LivePriceValue
+                            symbol={al.symbol}
+                            fallbackPrice={al.native_price}
+                            currency={al.native_currency}
+                            category={al.category}
+                            className="text-slate-100 font-semibold"
+                          />
+                          <LiveMetaRow symbol={al.symbol} category={al.category} compact />
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-right text-cyan-300">
                         {Number(al.units).toFixed(4)} <span className="text-[10px] text-slate-500">{al.unit_label}</span>
@@ -321,10 +651,10 @@ export default function DashboardView({
                         {formatMoney(al.allocated_amount, baseCcy)}
                       </td>
                       <td className="py-2.5 px-3 text-right text-slate-100 font-semibold">
-                        {formatMoney(al.simulated_current_value, baseCcy)}
+                        {formatMoney(holdingLive.indicativeValue, baseCcy)}
                       </td>
                       <td className={`py-2.5 px-3 text-right font-semibold ${isPos ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {isPos ? '+' : ''}{formatMoney(al.profit_loss_amount, baseCcy)} ({isPos ? '+' : ''}{al.profit_loss_pct}%)
+                        {isPos ? '+' : ''}{formatMoney(holdingLive.todayPnl, baseCcy)} ({isPos ? '+' : ''}{Number(holdingLive.todayPnlPct).toFixed(2)}%)
                       </td>
                     </tr>
                   );
@@ -356,23 +686,33 @@ export default function DashboardView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-2">
               <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider block">Top Movers</span>
-              {(marketOverview?.top_gainers || []).slice(0, 4).map((g) => (
-                <div key={g.symbol} className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800/80 flex items-center justify-between">
-                  <div className="min-w-0">
-                    <span className="font-bold text-xs text-slate-200 font-mono">{g.symbol}</span>
-                    <span className="text-[10px] text-slate-400 block truncate max-w-[130px]">{g.category}</span>
+              {(marketOverview?.top_gainers || []).slice(0, 4).map((g) => {
+                const q = quotes[g.symbol];
+                const chgPct = q?.change_pct ?? g.change_24h_pct;
+                const pos = chgPct >= 0;
+                return (
+                  <div key={g.symbol} className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800/80 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-bold text-xs text-slate-200 font-mono">{g.symbol}</span>
+                      <span className="text-[10px] text-slate-400 block truncate max-w-[130px]">{g.category}</span>
+                      <LiveMetaRow symbol={g.symbol} category={g.category} compact />
+                    </div>
+                    <div className="text-right shrink-0">
+                      <LivePriceValue
+                        symbol={g.symbol}
+                        fallbackPrice={g.current_price}
+                        currency={g.currency}
+                        category={g.category}
+                        className="text-xs font-medium text-slate-200"
+                      />
+                      <span className={`flex items-center justify-end text-[11px] font-mono ${pos ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {pos ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
+                        {pos ? '+' : ''}{Number(chgPct).toFixed(2)}%
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <span className="text-xs font-mono font-medium text-slate-300">
-                      {formatNativeAssetPrice(g.current_price, g.currency)}
-                    </span>
-                    <span className={`flex items-center justify-end text-[11px] font-mono ${g.change_24h_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {g.change_24h_pct >= 0 ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
-                      {g.change_24h_pct >= 0 ? '+' : ''}{g.change_24h_pct}%
-                    </span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="space-y-2">
@@ -426,7 +766,9 @@ export default function DashboardView({
                 >
                   <div className="min-w-0 pr-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-200 truncate">{sim.name}</span>
+                      <span className="text-xs font-bold text-slate-200 truncate">
+                        {sim.name === 'Test Verified Portfolio' ? 'Balanced Starter Portfolio' : sim.name}
+                      </span>
                       <RiskBadge level={sim.metrics?.risk_category} />
                     </div>
                     <span className="text-[11px] text-slate-400 block mt-0.5">
@@ -458,6 +800,8 @@ export default function DashboardView({
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

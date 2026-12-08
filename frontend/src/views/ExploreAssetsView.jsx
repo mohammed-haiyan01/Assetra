@@ -1,26 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Search,
   Activity,
-  Sparkles,
-  X,
   PlusCircle,
-  Calendar,
-  Database,
-  Coins
+  Star
 } from 'lucide-react';
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer
-} from 'recharts';
 import RiskBadge from '../components/RiskBadge';
 import DataSourceBadge from '../components/DataSourceBadge';
+import AssetDetailModal from '../components/AssetDetailModal';
+import {
+  LiveStreamControls,
+  LivePriceValue,
+  LiveMetaRow,
+  WatchlistStarButton
+} from '../components/LivePriceComponents';
+import { useLiveQuotes } from '../context/LiveQuotesContext';
 import { api } from '../services/api';
-import { formatNativeAssetPrice, formatMoney } from '../utils/formatters';
+import { formatMoney } from '../utils/formatters';
 
 const CATEGORIES = [
   { id: 'all', label: 'All Asset Classes' },
@@ -33,10 +29,16 @@ const CATEGORIES = [
 ];
 
 export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }) {
+  const { quotes, fxRateUsdInr, watchlist, registerScreenSymbols } = useLiveQuotes();
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAssetDetail, setSelectedAssetDetail] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+
+  const assetMap = {};
+  (assets || []).forEach((a) => {
+    assetMap[a.symbol] = a;
+  });
 
   const filteredAssets = (assets || []).filter((a) => {
     const matchesCat = selectedCategory === 'all' || a.category.toLowerCase() === selectedCategory.toLowerCase();
@@ -46,6 +48,15 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
       a.category.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCat && matchesSearch;
   });
+
+  useEffect(() => {
+    const visibleSyms = [
+      ...filteredAssets.map((a) => a.symbol),
+      ...watchlist,
+      selectedAssetDetail?.symbol
+    ].filter(Boolean);
+    registerScreenSymbols(visibleSyms);
+  }, [filteredAssets, watchlist, selectedAssetDetail?.symbol, registerScreenSymbols]);
 
   const openAssetModal = async (symbol) => {
     setLoadingDetail(true);
@@ -61,6 +72,68 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
 
   return (
     <div className="space-y-6">
+      <LiveStreamControls />
+
+      {/* Watchlist Strip (non-glass-card container so grid card selectors remain unambiguous) */}
+      <section
+        data-testid="explore-watchlist-panel"
+        className="rounded-2xl bg-[#0D1F18]/90 border border-emerald-900/60 p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 font-mono">
+              My Watchlist ({watchlist.length} saved in SQLite)
+            </h3>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            Click the star on any asset below to pin or remove it.
+          </span>
+        </div>
+
+        {watchlist.length === 0 ? (
+          <p className="text-xs text-slate-400 py-1">
+            No assets starred yet. Use the ★ button on any card to save it to your Watchlist.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {watchlist.map((sym) => {
+              const a = assetMap[sym];
+              if (!a) return null;
+              const q = quotes[sym];
+              const chgPct = q?.change_pct ?? a.change_24h_pct;
+              const pos = chgPct >= 0;
+              return (
+                <div
+                  key={sym}
+                  data-testid={`explore-watchlist-item-${sym}`}
+                  onClick={() => openAssetModal(sym)}
+                  className="p-3 rounded-xl bg-slate-950/75 border border-slate-800 hover:border-emerald-500/40 cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-xs text-slate-100">{sym}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`text-[11px] font-mono font-semibold ${pos ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {pos ? '+' : ''}{Number(chgPct).toFixed(2)}%
+                      </span>
+                      <WatchlistStarButton symbol={sym} />
+                    </div>
+                  </div>
+                  <LivePriceValue
+                    symbol={sym}
+                    fallbackPrice={a.current_price}
+                    currency={a.currency}
+                    category={a.category}
+                    className="text-sm font-bold text-slate-100 mt-1"
+                  />
+                  <LiveMetaRow symbol={sym} category={a.category} compact />
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Header and Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -137,28 +210,41 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
                     </div>
                     <h3 className="text-xs font-medium text-slate-300 mt-1 line-clamp-1">{asset.name}</h3>
                   </div>
-                  <RiskBadge level={asset.risk_level} />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <WatchlistStarButton symbol={asset.symbol} />
+                    <RiskBadge level={asset.risk_level} />
+                  </div>
                 </div>
 
                 {/* Native Price / NAV / Exchange Rate + INR Equivalent */}
                 <div className="mt-4 flex items-baseline justify-between border-b border-slate-800/80 pb-3">
                   <div>
                     <span className="text-[11px] text-slate-400 block">
-                      {asset.price_label || 'Synthetic Price'}
+                      {asset.price_label || 'Market Price'}
                     </span>
-                    <span className="text-xl font-bold font-mono text-slate-100">
-                      {formatNativeAssetPrice(asset.current_price, asset.currency)}
-                    </span>
+                    <LivePriceValue
+                      symbol={asset.symbol}
+                      fallbackPrice={asset.current_price}
+                      currency={asset.currency}
+                      category={asset.category}
+                      className="text-xl font-bold text-slate-100"
+                    />
                     {asset.currency !== 'INR' && (
                       <span className="text-[10px] font-mono text-slate-400 block mt-0.5">
-                        ≈ {formatMoney(asset.price_in_inr, 'INR')} (INR eq.)
+                        ≈ {formatMoney(quotes[asset.symbol]?.price_in_inr ?? (quotes[asset.symbol] ? quotes[asset.symbol].price * fxRateUsdInr : asset.price_in_inr), 'INR')} (INR eq.)
                       </span>
                     )}
+                    <LiveMetaRow symbol={asset.symbol} category={asset.category} />
                   </div>
                   <div className="text-right">
-                    <span className={`text-xs font-mono font-semibold ${asset.change_24h_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {asset.change_24h_pct >= 0 ? '+' : ''}{asset.change_24h_pct}%
-                    </span>
+                    {(() => {
+                      const chgPct = quotes[asset.symbol]?.change_pct ?? asset.change_24h_pct;
+                      return (
+                        <span className={`text-xs font-mono font-semibold ${chgPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {chgPct >= 0 ? '+' : ''}{Number(chgPct).toFixed(2)}%
+                        </span>
+                      );
+                    })()}
                     <span className="text-[10px] text-slate-500 block">1D Change</span>
                     <span className="text-[10px] font-mono text-cyan-400/80 block mt-0.5">
                       Unit: {asset.unit_label}
@@ -217,158 +303,13 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
         </div>
       )}
 
-      {/* Asset Detail & Historical Price/NAV/FX Modal */}
-      {selectedAssetDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="glass-card bg-navy-900 border border-slate-700/80 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
-            <div className="p-5 border-b border-slate-800 flex items-start justify-between gap-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xl font-bold text-slate-100">{selectedAssetDetail.symbol}</span>
-                  <RiskBadge level={selectedAssetDetail.risk_level} />
-                  <span className="text-xs font-mono text-slate-300 bg-slate-800 px-2 py-0.5 rounded">
-                    {selectedAssetDetail.category}
-                  </span>
-                  <DataSourceBadge dataSource={selectedAssetDetail.data_source} provider={selectedAssetDetail.source_provider} />
-                </div>
-                <h3 className="text-sm text-slate-300 mt-1">{selectedAssetDetail.name}</h3>
-              </div>
-
-              <button
-                onClick={() => setSelectedAssetDetail(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
-                aria-label="Close asset modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-5">
-              {/* Quick stats */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-950/70 p-4 rounded-xl border border-slate-800">
-                <div>
-                  <span className="text-[11px] text-slate-500 uppercase font-mono block">
-                    {selectedAssetDetail.price_label}
-                  </span>
-                  <span className="text-base font-bold font-mono text-slate-100 block">
-                    {formatNativeAssetPrice(selectedAssetDetail.current_price, selectedAssetDetail.currency)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[11px] text-slate-500 uppercase font-mono block">Ann. Volatility</span>
-                  <span className="text-base font-bold font-mono text-amber-400 block">
-                    {selectedAssetDetail.volatility_1y}%
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[11px] text-slate-500 uppercase font-mono block">Historical CAGR</span>
-                  <span className="text-base font-bold font-mono text-emerald-400 block">
-                    {selectedAssetDetail.cagr_3y >= 0 ? '+' : ''}{selectedAssetDetail.cagr_3y}%
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[11px] text-slate-500 uppercase font-mono block">Max Drawdown</span>
-                  <span className="text-base font-bold font-mono text-rose-400 block">
-                    {selectedAssetDetail.max_drawdown}%
-                  </span>
-                </div>
-              </div>
-
-              {/* Historical Chart */}
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                    Historical {selectedAssetDetail.price_label} ({selectedAssetDetail.trading_days_per_year}d {selectedAssetDetail.data_source === 'real' ? 'Live Series' : 'Synthetic Demo Series'})
-                  </h4>
-                  <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                    {selectedAssetDetail.market_calendar}
-                  </span>
-                </div>
-                <div className="h-60 w-full bg-slate-950/40 p-2 rounded-xl border border-slate-800">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={selectedAssetDetail.historical_prices || []}>
-                      <defs>
-                        <linearGradient id="assetPriceGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#10B981" stopOpacity={0.4} />
-                          <stop offset="95%" stopColor="#10B981" stopOpacity={0.0} />
-                        </linearGradient>
-                      </defs>
-                      <XAxis dataKey="date" stroke="#475569" fontSize={10} tickLine={false} />
-                      <YAxis stroke="#475569" fontSize={10} tickLine={false} domain={['auto', 'auto']} />
-                      <Tooltip
-                        contentStyle={{ backgroundColor: '#0B1914', borderColor: '#1B3B2F', borderRadius: '8px' }}
-                        formatter={(val) => [formatNativeAssetPrice(val, selectedAssetDetail.currency), selectedAssetDetail.price_label]}
-                      />
-                      <Area type="monotone" dataKey="close_price" stroke="#10B981" strokeWidth={2} fillOpacity={1} fill="url(#assetPriceGrad)" />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* Asset-Class Specific Metadata */}
-              {selectedAssetDetail.asset_metadata && Object.keys(selectedAssetDetail.asset_metadata).length > 0 && (
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                    <Coins className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Asset-Class Specific Specifications</span>
-                  </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
-                      <span className="text-[10px] text-slate-500 uppercase font-mono block">Unit / Quantity</span>
-                      <span className="text-xs font-semibold text-slate-200">{selectedAssetDetail.unit_label}</span>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
-                      <span className="text-[10px] text-slate-500 uppercase font-mono block">Scale / Cap</span>
-                      <span className="text-xs font-semibold text-slate-200">{selectedAssetDetail.market_cap_or_aum || 'Benchmark'}</span>
-                    </div>
-                    {Object.entries(selectedAssetDetail.asset_metadata).map(([k, v]) => (
-                      <div key={k} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
-                        <span className="text-[10px] text-slate-500 uppercase font-mono block">
-                          {k.replace(/_/g, ' ')}
-                        </span>
-                        <span className="text-xs font-semibold text-slate-200">{String(v)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Financial Profile</h4>
-                <p className="text-xs text-slate-300 leading-relaxed bg-slate-900/60 p-4 rounded-xl border border-slate-800">
-                  {selectedAssetDetail.description}
-                </p>
-              </div>
-            </div>
-
-            <div className="p-4 border-t border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
-              <button
-                onClick={() => {
-                  const sym = selectedAssetDetail.symbol;
-                  setSelectedAssetDetail(null);
-                  onAskAI(`Explain the risk profile, calendar, and metrics of ${sym} (${selectedAssetDetail.category}).`, { asset: sym });
-                }}
-                className="flex items-center gap-1.5 text-xs text-violet-400 hover:text-violet-300 font-medium"
-              >
-                <Sparkles className="w-4 h-4 text-[#7C3AED]" />
-                <span>Ask AI About {selectedAssetDetail.symbol}</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  const sym = selectedAssetDetail.symbol;
-                  setSelectedAssetDetail(null);
-                  if (onAddToSimulation) onAddToSimulation(sym);
-                }}
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition-colors"
-              >
-                Add {selectedAssetDetail.symbol} to Portfolio Simulator
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Asset Detail & Historical Price/NAV/FX Modal (shared component) */}
+      <AssetDetailModal
+        assetDetail={selectedAssetDetail}
+        onClose={() => setSelectedAssetDetail(null)}
+        onAskAI={onAskAI}
+        onAddToSimulation={onAddToSimulation}
+      />
     </div>
   );
 }

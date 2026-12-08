@@ -1,11 +1,12 @@
 import json
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from ..database import get_db
 from ..models import Asset, HistoricalPrice
 from ..schemas import AssetResponse, AssetDetailResponse, HistoricalPricePoint
 from ..seed_data import refresh_all_market_data
+from ..services.chart_data import get_asset_chart_series
 
 router = APIRouter(prefix="/api/assets", tags=["Assets"])
 
@@ -164,3 +165,15 @@ def get_asset_detail(symbol: str, db: Session = Depends(get_db)):
     data = serialize_asset(asset)
     data["historical_prices"] = history
     return data
+
+
+@router.get("/{symbol}/chart")
+def get_asset_chart(
+    symbol: str,
+    range: str = Query("1Y", description="Chart range: 1D, 1W, 1M, 6M, 1Y, 5Y"),
+    db: Session = Depends(get_db),
+):
+    asset = db.query(Asset).filter(Asset.symbol == symbol.upper()).first()
+    if not asset:
+        raise HTTPException(status_code=404, detail=f"Asset with symbol {symbol} not found.")
+    return get_asset_chart_series(asset, db, range_key=range)

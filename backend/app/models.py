@@ -1,6 +1,6 @@
 from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 from .database import Base
 
 class Asset(Base):
@@ -139,3 +139,25 @@ class AIMessage(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     conversation = relationship("AIConversation", back_populates="messages")
+
+
+class WatchlistItem(Base):
+    __tablename__ = "watchlist_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    symbol = Column(String(30), unique=True, index=True, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class SavedPlan(Base):
+    __tablename__ = "saved_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(140), nullable=False)
+    amount_inr = Column(Float, nullable=False)
+    risk_level = Column(String(20), nullable=False)
+    years = Column(Integer, nullable=False)
+    original_plan_json = Column(Text, nullable=False)
+    edited_plan_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))

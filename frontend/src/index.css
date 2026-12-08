@@ -47,3 +47,93 @@
 .glow-ai {
   box-shadow: 0 0 25px -5px rgba(124, 58, 237, 0.25);
 }
+
+@keyframes priceFlashUp {
+  0% {
+    background-color: rgba(16, 185, 129, 0.42);
+    color: #6ee7b7;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes priceFlashUpAlt {
+  0% {
+    background-color: rgba(16, 185, 129, 0.42);
+    color: #6ee7b7;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes priceFlashDown {
+  0% {
+    background-color: rgba(244, 63, 94, 0.42);
+    color: #fda4af;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes priceFlashDownAlt {
+  0% {
+    background-color: rgba(244, 63, 94, 0.42);
+    color: #fda4af;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.price-flash-up {
+  animation: priceFlashUp 1.5s ease-out;
+  background-color: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+  border-radius: 6px;
+  padding-inline: 4px;
+  transition: background-color 0.4s ease, color 0.4s ease;
+}
+
+.price-flash-up.flash-alt {
+  animation-name: priceFlashUpAlt;
+}
+
+.price-flash-down {
+  animation: priceFlashDown 1.5s ease-out;
+  background-color: rgba(244, 63, 94, 0.24);
+  color: #fda4af;
+  border-radius: 6px;
+  padding-inline: 4px;
+  transition: background-color 0.4s ease, color 0.4s ease;
+}
+
+.price-flash-down.flash-alt {
+  animation-name: priceFlashDownAlt;
+}
+
+@keyframes planFadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.plan-fade-in {
+  animation: planFadeIn 0.35s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -10,8 +10,9 @@ from .seed_data import (
     seed_database_if_empty,
     ensure_default_portfolio,
     ensure_default_time_activities,
+    ensure_default_watchlist,
 )
-from .routers import assets, market, risk, simulations, scenarios, assistant, time_roi, ml
+from .routers import assets, market, risk, simulations, scenarios, assistant, time_roi, ml, quotes, plans
 
 # Upgrade schema cleanly if needed, then create tables
 ensure_schema_upgraded(engine)
@@ -41,6 +42,8 @@ app.include_router(scenarios.router)
 app.include_router(assistant.router)
 app.include_router(time_roi.router)
 app.include_router(ml.router)
+app.include_router(quotes.router)
+app.include_router(plans.router)
 
 
 @app.on_event("startup")
@@ -50,6 +53,7 @@ def on_startup():
         seed_database_if_empty(db)
         ensure_default_portfolio(db)
         ensure_default_time_activities(db)
+        ensure_default_watchlist(db)
     finally:
         db.close()
 
@@ -60,6 +64,13 @@ FRONTEND_DIST = os.path.abspath(os.path.join(BASE_DIR, "..", "..", "frontend", "
 INDEX_FILE = os.path.join(FRONTEND_DIST, "index.html")
 
 if os.path.exists(FRONTEND_DIST):
+    @app.get("/assets", response_class=FileResponse)
+    @app.get("/assets/", response_class=FileResponse)
+    def serve_assets_spa_route():
+        if os.path.exists(INDEX_FILE):
+            return FileResponse(INDEX_FILE)
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
+
     assets_dir = os.path.join(FRONTEND_DIST, "assets")
     if os.path.exists(assets_dir):
         app.mount("/assets", StaticFiles(directory=assets_dir), name="static-assets")
@@ -73,7 +84,7 @@ if os.path.exists(FRONTEND_DIST):
     @app.exception_handler(404)
     async def spa_404_handler(request: Request, exc):
         path = request.url.path
-        if path.startswith(("/api", "/docs", "/openapi.json", "/redoc", "/assets")):
+        if path.startswith(("/api", "/docs", "/openapi.json", "/redoc", "/assets/")):
             return JSONResponse(status_code=404, content={"detail": "Not Found"})
         if os.path.exists(INDEX_FILE):
             return FileResponse(INDEX_FILE)

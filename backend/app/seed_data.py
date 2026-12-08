@@ -696,3 +696,19 @@ def ensure_default_time_activities(db: Session):
             )
         )
     db.commit()
+
+
+DEFAULT_WATCHLIST_SYMBOLS = ["RELIANCE", "AAPL", "GOLD_SGB", "BTC"]
+
+
+def ensure_default_watchlist(db: Session):
+    from .models import WatchlistItem
+
+    if db.query(WatchlistItem).count() > 0:
+        return
+
+    existing_assets = {a.symbol for a in db.query(Asset).all()}
+    for sym in DEFAULT_WATCHLIST_SYMBOLS:
+        if sym in existing_assets:
+            db.add(WatchlistItem(symbol=sym))
+    db.commit()

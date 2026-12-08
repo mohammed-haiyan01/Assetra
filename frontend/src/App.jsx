@@ -4,6 +4,7 @@ import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import EducationalBanner from './components/EducationalBanner';
 import DashboardView from './views/DashboardView';
+import PersonalizedPlanView from './views/PersonalizedPlanView';
 import ExploreAssetsView from './views/ExploreAssetsView';
 import RiskAnalysisView from './views/RiskAnalysisView';
 import AIAssistantView from './views/AIAssistantView';
@@ -16,10 +17,12 @@ import ProductivityView from './views/ProductivityView';
 import AdvisoryConsentView from './views/AdvisoryConsentView';
 import LoginView from './views/LoginView';
 import MLInsightsView from './views/MLInsightsView';
+import { LiveQuotesProvider } from './context/LiveQuotesContext';
 import { api } from './services/api';
 
 const ROUTE_TO_TAB = {
   '/dashboard': 'dashboard',
+  '/plan': 'plan',
   '/assets': 'assets',
   '/simulator': 'simulator',
   '/risk': 'risk',
@@ -43,9 +46,23 @@ export default function App() {
     navigate(targetPath);
   };
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+  const [sidebarPinned, setSidebarPinned] = useState(() => {
     try {
-      return localStorage.getItem('assetra_sidebar_collapsed') === 'true';
+      return localStorage.getItem('assetra_sidebar_pinned') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [sidebarExpanded, setSidebarExpanded] = useState(() => {
+    try {
+      return localStorage.getItem('assetra_sidebar_pinned') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isTouchOnly, setIsTouchOnly] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(hover: none)')?.matches);
     } catch {
       return false;
     }
@@ -74,17 +91,27 @@ export default function App() {
   const [savedSimulations, setSavedSimulations] = useState([]);
   const [currentPortfolio, setCurrentPortfolio] = useState(null);
   const [pendingAssetToAdd, setPendingAssetToAdd] = useState(null);
+  const [pendingPlanForSimulator, setPendingPlanForSimulator] = useState(null);
   const [initialAIPrompt, setInitialAIPrompt] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     try {
-      localStorage.setItem('assetra_sidebar_collapsed', String(sidebarCollapsed));
+      localStorage.setItem('assetra_sidebar_pinned', String(sidebarPinned));
     } catch {
       // ignore storage errors
     }
-  }, [sidebarCollapsed]);
+  }, [sidebarPinned]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(hover: none)');
+    const onChange = () => setIsTouchOnly(Boolean(mq.matches));
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   const loadInitialData = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -128,6 +155,11 @@ export default function App() {
 
   const handleAddToSimulation = (symbol) => {
     setPendingAssetToAdd(symbol);
+    navigate('/simulator');
+  };
+
+  const handleOpenPlanInSimulator = (planData) => {
+    setPendingPlanForSimulator(planData);
     navigate('/simulator');
   };
 
@@ -205,17 +237,24 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen w-full bg-[#07110D] font-sans antialiased text-slate-100">
-      {/* Collapsible Sticky Desktop + Mobile (<768px) Slide-Out Sidebar */}
+    <LiveQuotesProvider enabled={consentAccepted && !loading && !error}>
+      <div className="flex min-h-screen w-full bg-[#07110D] font-sans antialiased text-slate-100">
+      {/* Desktop Hover/Pin Sidebar + Mobile (<768px / touch) Slide-Out Drawer */}
       <Sidebar
-        isCollapsed={sidebarCollapsed}
-        setIsCollapsed={setSidebarCollapsed}
+        isPinned={sidebarPinned}
+        setIsPinned={setSidebarPinned}
+        onExpandedChange={setSidebarExpanded}
+        isTouchOnly={isTouchOnly}
         mobileOpen={mobileMenuOpen}
         setMobileOpen={setMobileMenuOpen}
       />
 
-      {/* Main Content Area (resizes dynamically alongside sidebar) */}
-      <div className="flex-1 flex flex-col min-w-0">
+      {/* Main Content Area: shifts smoothly in lockstep with sidebar hover/focus/pin */}
+      <div
+        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out motion-reduce:transition-none ${
+          isTouchOnly ? 'pl-0' : sidebarExpanded ? 'md:pl-64' : 'md:pl-16'
+        }`}
+      >
         {showBanner && <EducationalBanner />}
 
         <Header
@@ -225,6 +264,7 @@ export default function App() {
           currentUser={currentUser}
           onRefresh={loadInitialData}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          isTouchOnly={isTouchOnly}
           onOpenLogin={() => navigate('/login')}
           onOpenAI={() => {
             setInitialAIPrompt('');
@@ -256,6 +296,7 @@ export default function App() {
                   path="/dashboard"
                   element={
                     <DashboardView
+                      assets={assets}
                       portfolio={currentPortfolio}
                       marketOverview={marketOverview}
                       savedSimulations={savedSimulations}
@@ -264,6 +305,16 @@ export default function App() {
                         handleSelectPortfolio(sim);
                         navigate('/simulator');
                       }}
+                      onAskAI={handleAskAIWithContext}
+                    />
+                  }
+                />
+                <Route
+                  path="/plan"
+                  element={
+                    <PersonalizedPlanView
+                      allAssets={assets}
+                      onOpenInSimulator={handleOpenPlanInSimulator}
                       onAskAI={handleAskAIWithContext}
                     />
                   }
@@ -287,6 +338,8 @@ export default function App() {
                       savedSimulations={savedSimulations}
                       pendingAssetToAdd={pendingAssetToAdd}
                       onClearPendingAsset={() => setPendingAssetToAdd(null)}
+                      pendingPlan={pendingPlanForSimulator}
+                      onClearPendingPlan={() => setPendingPlanForSimulator(null)}
                       onSavePortfolio={handlePortfolioSaved}
                       onSelectPortfolio={handleSelectPortfolio}
                       onDeletePortfolio={handleDeletePortfolio}
@@ -369,12 +422,12 @@ export default function App() {
                     <SettingsView
                       settings={{
                         defaultCurrency,
-                        sidebarCollapsed,
+                        sidebarPinned,
                         showBanner
                       }}
                       onUpdateSettings={(next) => {
                         setDefaultCurrency(next.defaultCurrency);
-                        setSidebarCollapsed(next.sidebarCollapsed);
+                        setSidebarPinned(next.sidebarPinned);
                         setShowBanner(next.showBanner);
                       }}
                       assets={assets}
@@ -401,5 +454,6 @@ export default function App() {
         </main>
       </div>
     </div>
+    </LiveQuotesProvider>
   );
 }

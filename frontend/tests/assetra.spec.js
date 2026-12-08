@@ -48,23 +48,77 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByRole('button', { name: /Playwright Analyst/i })).toBeVisible();
   });
 
-  test('2. All 10 sidebar items, collapse/expand tooltip & navigation', async ({ page }) => {
+  test('2. Hover/Pin/Keyboard desktop sidebar slides with interface, active highlight & navigation', async ({ page }) => {
     await acceptAdvisoryConsent(page);
 
     const desktopSidebar = page.getByTestId('desktop-sidebar');
+    const mainContent = page.locator('main');
     await expect(desktopSidebar).toBeVisible();
 
-    await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
-    await expect(desktopSidebar.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
-    await desktopSidebar.locator('nav a[aria-label="Time ROI"]').hover();
-    await expect(desktopSidebar.locator('[role="tooltip"]', { hasText: 'Time ROI' })).toBeVisible();
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-sidebar-collapsed-tooltip.png'), fullPage: false });
+    // 1. Default state: icon-only (~64px wide), labels hidden, active link highlighted
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false');
+    await expect(desktopSidebar).toHaveAttribute('data-pinned', 'false');
+    await expect(desktopSidebar.getByTestId('sidebar-active-indicator-dashboard')).toBeVisible();
+    const collapsedBox = await desktopSidebar.boundingBox();
+    expect(collapsedBox.width).toBeLessThanOrEqual(72);
 
-    await desktopSidebar.getByRole('button', { name: 'Expand sidebar' }).click();
-    await expect(desktopSidebar.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+    const mainBoxBefore = await mainContent.boundingBox();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-sidebar-collapsed.png'), fullPage: false });
+
+    // 2. Hover expands sidebar smoothly (~256px) AND pushes the main interface right alongside it
+    await desktopSidebar.hover();
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    await page.waitForTimeout(260);
+    const expandedHoverBox = await desktopSidebar.boundingBox();
+    expect(expandedHoverBox.width).toBeGreaterThanOrEqual(240);
+
+    const mainBoxDuringHover = await mainContent.boundingBox();
+    expect(mainBoxDuringHover.x).toBeGreaterThan(mainBoxBefore.x);
+    expect(mainBoxDuringHover.width).toBeLessThan(mainBoxBefore.width);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04b-sidebar-hovered.png'), fullPage: false });
+
+    // 3. Leaving collapses back to 64px after ~300ms and restores main interface to normal width
+    await page.mouse.move(750, 350);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 3000 });
+    await page.waitForTimeout(260);
+    const recollapsedBox = await desktopSidebar.boundingBox();
+    expect(recollapsedBox.width).toBeLessThanOrEqual(72);
+    const mainBoxRestored = await mainContent.boundingBox();
+    expect(Math.abs(mainBoxRestored.width - mainBoxBefore.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(mainBoxRestored.x - mainBoxBefore.x)).toBeLessThanOrEqual(2);
+
+    // 4. Pin keeps it open, shifts main content, and survives page.reload()
+    await desktopSidebar.hover();
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    await desktopSidebar.getByTestId('sidebar-pin-btn').click();
+    await expect(desktopSidebar).toHaveAttribute('data-pinned', 'true');
+
+    await page.mouse.move(750, 350);
+    await page.waitForTimeout(400);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    const mainBoxPinned = await mainContent.boundingBox();
+    expect(mainBoxPinned.width).toBeLessThan(mainBoxBefore.width);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04c-sidebar-pinned.png'), fullPage: false });
+
+    await page.reload();
+    await expect(desktopSidebar).toHaveAttribute('data-pinned', 'true');
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+
+    // Unpin so remaining checks test unpinned keyboard & route behavior
+    await desktopSidebar.getByTestId('sidebar-pin-btn').click();
+    await expect(desktopSidebar).toHaveAttribute('data-pinned', 'false');
+    await page.mouse.move(750, 350);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 3000 });
+
+    // 5. Keyboard focus expands sidebar; Escape collapses it
+    await desktopSidebar.locator('nav a').first().focus();
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false');
 
     const sidebarRoutes = [
       { label: 'Dashboard', url: /\/dashboard$/, heading: 'Executive Financial Dashboard' },
+      { label: 'Personalized Plan', url: /\/plan$/, heading: 'Personalized Educational Plan' },
       { label: 'Explore Assets', url: /\/assets$/, heading: 'Multi-Asset Information Hub' },
       { label: 'Portfolio Simulator', url: /\/simulator$/, heading: 'Unified Portfolio Simulator' },
       { label: 'Risk Analysis', url: /\/risk$/, heading: 'Quantitative Risk Analysis' },
@@ -520,5 +574,753 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
 
     await page.waitForTimeout(700);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '18-ml-insights.png'), fullPage: true });
+  });
+
+  test('14. Live Quotes: Pause/Resume, Watchlist SQLite persistence, Indicative Portfolio & Disclaimers', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+
+    // Dashboard live controls, indicative card & disclaimers
+    await expect(page.getByTestId('live-status-badge')).toBeVisible();
+    await expect(page.getByTestId('live-last-updated')).toContainText(/Last updated/);
+    await expect(page.getByText('Prices may be delayed. For education only.').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^(Buy|Sell)$/i })).toHaveCount(0);
+
+    const indicativeCard = page.getByTestId('dashboard-indicative-card');
+    await expect(indicativeCard).toBeVisible();
+    await expect(indicativeCard).toContainText('Indicative current value');
+    await expect(indicativeCard).toContainText("Today's P&L");
+    await expect(indicativeCard).toContainText('Hypothetical simulation');
+
+    // Pause / Resume toggle
+    const pauseBtn = page.getByTestId('live-pause-btn');
+    await expect(pauseBtn).toContainText('Pause Live');
+    await pauseBtn.click();
+    await expect(page.getByTestId('live-status-badge')).toHaveText('Paused');
+    await expect(pauseBtn).toContainText('Resume Live');
+    await pauseBtn.click();
+    await expect(pauseBtn).toContainText('Pause Live');
+
+    // Watchlist SQLite persistence in Explore Assets
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
+    await expect(page).toHaveURL(/\/assets$/);
+
+    const watchlistPanel = page.getByTestId('explore-watchlist-panel');
+    await expect(watchlistPanel).toBeVisible();
+
+    // Ensure NVDA is starred cleanly and survives page.reload()
+    const nvdaCard = page.locator('div.glass-card', { hasText: 'NVDA' }).first();
+    const nvdaWatchBtn = nvdaCard.getByTestId('watchlist-toggle-NVDA');
+    const wasAlreadyStarred = await page.getByTestId('explore-watchlist-item-NVDA').isVisible();
+    if (!wasAlreadyStarred) {
+      await nvdaWatchBtn.click();
+    }
+    await expect(page.getByTestId('explore-watchlist-item-NVDA')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByTestId('explore-watchlist-item-NVDA')).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '19-live-explore-watchlist.png'), fullPage: false });
+
+    // Cleanup NVDA if test added it
+    if (!wasAlreadyStarred) {
+      await page.locator('div.glass-card', { hasText: 'NVDA' }).first().getByTestId('watchlist-toggle-NVDA').click();
+      await expect(page.getByTestId('explore-watchlist-item-NVDA')).toBeHidden();
+    }
+
+    // Mutual Fund shows "NAV updated daily" in Asset Modal
+    const mfCard = page.locator('div.glass-card', { hasText: 'NIFTY50_INDEX' }).first();
+    await mfCard.getByRole('button', { name: /Chart & Metrics/i }).click();
+    const modal = page.getByTestId('asset-detail-modal');
+    await expect(modal).toBeVisible();
+    await expect(modal.getByTestId('freshness-badge-nav-updated-daily').first()).toBeVisible();
+    await expect(modal.getByTestId('live-price-NIFTY50_INDEX')).toHaveAttribute('data-flash', 'none');
+    await page.getByRole('button', { name: 'Close asset modal' }).click();
+
+    // Portfolio Simulator holdings table shows Indicative current value & Today's P&L
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Portfolio Simulator', exact: true }).click();
+    await expect(page).toHaveURL(/\/simulator$/);
+    const simTable = page.getByTestId('simulator-holdings-table');
+    await expect(simTable).toBeVisible();
+    await expect(simTable).toContainText('Indicative current value');
+    await expect(simTable).toContainText("Today's P&L");
+    await expect(simTable).toContainText('Hypothetical simulation');
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '20-simulator-live-holdings.png'), fullPage: false });
+  });
+
+  test('15. Live Quotes: Price flashing green/red, Mutual Fund never animates & Reconnecting keeps last price', async ({ page }) => {
+    await page.addInitScript(() => {
+      const listeners = [];
+      const instances = [];
+      class MockEventSource {
+        constructor(url) {
+          this.url = url;
+          this._listeners = {};
+          this.onerror = null;
+          this.onmessage = null;
+          instances.push(this);
+        }
+        addEventListener(type, fn) {
+          this._listeners[type] = this._listeners[type] || [];
+          this._listeners[type].push(fn);
+          listeners.push({ instance: this, type, fn });
+        }
+        close() {
+          this.closed = true;
+        }
+      }
+      window.EventSource = MockEventSource;
+      window.__emitMockSSE = (payload) => {
+        const active = instances[instances.length - 1];
+        if (!active || active.closed) return;
+        const msg = { data: JSON.stringify(payload) };
+        (active._listeners['quotes'] || []).forEach((fn) => fn(msg));
+      };
+      window.__triggerMockSSEError = () => {
+        const active = instances[instances.length - 1];
+        if (active && active.onerror) active.onerror(new Event('error'));
+      };
+    });
+
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
+    await expect(page).toHaveURL(/\/assets$/);
+
+    const nowIso = new Date().toISOString();
+    const basePayload = (btcPrice, mfNav) => ({
+      fx_rate_usd_inr: 90.0,
+      fetched_at: nowIso,
+      disclaimer: 'Prices may be delayed. For education only.',
+      quotes: {
+        BTC: {
+          symbol: 'BTC',
+          name: 'Bitcoin (BTC)',
+          category: 'Cryptocurrencies',
+          price: btcPrice,
+          previous_close: 65000.0,
+          change: btcPrice - 65000.0,
+          change_pct: Number((((btcPrice - 65000.0) / 65000.0) * 100).toFixed(2)),
+          currency: 'USD',
+          fx_rate_to_inr: 90.0,
+          price_in_inr: btcPrice * 90.0,
+          timestamp: nowIso,
+          freshness: 'Live',
+          animate: true
+        },
+        NIFTY50_INDEX: {
+          symbol: 'NIFTY50_INDEX',
+          name: 'UTI Nifty 50 Index Fund (Direct)',
+          category: 'Mutual Funds',
+          price: mfNav,
+          previous_close: 180.0,
+          change: mfNav - 180.0,
+          change_pct: 1.0,
+          currency: 'INR',
+          fx_rate_to_inr: 1.0,
+          price_in_inr: mfNav,
+          timestamp: nowIso,
+          freshness: 'NAV updated daily',
+          animate: false
+        }
+      }
+    });
+
+    // Tick 1: baseline
+    await page.evaluate((p) => window.__emitMockSSE(p), basePayload(65000.0, 182.0));
+    await expect(page.getByTestId('live-status-badge')).toHaveText('Stream Live');
+    const btcPriceEl = page.locator('div.glass-card', { hasText: 'BTC' }).first().getByTestId('live-price-BTC');
+    await expect(btcPriceEl).toContainText('$65,000.00');
+
+    // Tick 2: BTC moves UP -> green flash; Mutual Fund NAV updates -> MUST NOT animate
+    await page.evaluate((p) => window.__emitMockSSE(p), basePayload(66500.0, 185.0));
+    await expect(btcPriceEl).toContainText('$66,500.00');
+    await expect(btcPriceEl).toHaveAttribute('data-flash', 'up');
+    await expect(btcPriceEl).toHaveClass(/price-flash-up/);
+
+    const mfPriceEl = page.locator('div.glass-card', { hasText: 'NIFTY50_INDEX' }).first().getByTestId('live-price-NIFTY50_INDEX');
+    await expect(mfPriceEl).toContainText('₹185.00');
+    await expect(mfPriceEl).toHaveAttribute('data-flash', 'none');
+
+    // Tick 3: BTC moves DOWN -> red flash
+    await page.evaluate((p) => window.__emitMockSSE(p), basePayload(64200.0, 185.0));
+    await expect(btcPriceEl).toContainText('$64,200.00');
+    await expect(btcPriceEl).toHaveAttribute('data-flash', 'down');
+    await expect(btcPriceEl).toHaveClass(/price-flash-down/);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '21-live-price-flash.png'), fullPage: false });
+
+    // Trigger SSE error -> status shows "Reconnecting", keeps last price ($64,200.00), never raw error
+    await page.evaluate(() => window.__triggerMockSSEError());
+    await expect(page.getByTestId('live-status-badge')).toHaveText('Reconnecting');
+    await expect(btcPriceEl).toContainText('$64,200.00');
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '22-live-reconnecting-state.png'), fullPage: false });
+  });
+
+  test('16. Personalized Plan page: ₹20,000 Moderate 3Y, modal, remove, swap, comparison, SQLite save/reload & Open in Simulator', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+
+    // Verify Personalized Plan appears directly under Dashboard in sidebar
+    const sidebarLinks = page.getByTestId('desktop-sidebar').locator('nav a');
+    await expect(sidebarLinks.nth(0)).toHaveAttribute('aria-label', 'Dashboard');
+    await expect(sidebarLinks.nth(1)).toHaveAttribute('aria-label', 'Personalized Plan');
+
+    await sidebarLinks.nth(1).click();
+    await expect(page).toHaveURL(/\/plan$/);
+    await expect(page.getByTestId('plan-disclaimer')).toContainText(
+      'Educational illustration only. Assetra is not a SEBI-registered investment adviser and this is not personalised investment advice.'
+    );
+    await expect(page.getByRole('button', { name: /^(Buy|Sell)$/i })).toHaveCount(0);
+
+    // Enter ₹20,000, Moderate, 3 years and generate plan
+    await page.getByTestId('plan-amount-input').fill('20000');
+    await page.getByTestId('plan-risk-moderate').click();
+    await page.getByTestId('plan-years-input').fill('3');
+    await page.getByTestId('plan-generate-btn').click();
+
+    await expect(page.getByTestId('plan-result-section')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('plan-summary-strip')).toBeVisible();
+    await expect(page.getByTestId('plan-risk-score')).toBeVisible();
+    await expect(page.getByTestId('plan-outcome-range')).toContainText('hypothetical, not guaranteed');
+    await expect(page.getByTestId('plan-holdings-list')).toBeVisible();
+
+    // Open an asset detail modal by clicking the first symbol in the basket list
+    const cards = page.getByTestId('plan-holdings-list').locator('[data-testid^="plan-row-"]');
+    const firstRow = cards.first();
+    const firstSym = (await firstRow.locator('[data-testid^="plan-asset-btn-"]').innerText()).trim();
+    await firstRow.locator('[data-testid^="plan-asset-btn-"]').click();
+    const modal = page.getByTestId('asset-detail-modal');
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText(firstSym);
+    await expect(modal).toContainText(/Last updated/);
+    await page.getByRole('button', { name: 'Close asset modal' }).click();
+
+    // Remove the last asset -> comparison appears & risk score recalculates
+    const lastSym = (await cards.last().locator('[data-testid^="plan-asset-btn-"]').innerText()).trim();
+    await page.getByTestId(`plan-remove-${lastSym}`).click();
+    await expect(page.getByTestId('plan-comparison-panel')).toBeVisible();
+    await expect(page.getByTestId(`plan-row-${lastSym}`)).toBeHidden();
+
+    // Swap first remaining asset to USDINR (or TCS if already USDINR)
+    const remainingFirstSym = (await cards.first().locator('[data-testid^="plan-asset-btn-"]').innerText()).trim();
+    const swapTarget = remainingFirstSym === 'USDINR' ? 'TCS' : 'USDINR';
+    await page.getByTestId(`plan-swap-select-${remainingFirstSym}`).selectOption(swapTarget);
+    await page.getByTestId(`plan-swap-btn-${remainingFirstSym}`).click();
+    await expect(page.getByTestId(`plan-row-${swapTarget}`)).toBeVisible();
+
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '23-personalized-plan-edited.png'), fullPage: true });
+
+    // Save plan to SQLite, reload page, load saved plan & delete cleanup
+    const uniquePlanName = `Mod 3Y Plan ${Date.now()}`;
+    await page.getByTestId('plan-save-name-input').fill(uniquePlanName);
+    await page.getByTestId('plan-save-btn').click();
+    await expect(page.getByTestId(`saved-plan-card-${uniquePlanName}`)).toBeVisible();
+
+    await page.reload();
+    await expect(page).toHaveURL(/\/plan$/);
+    const savedCard = page.getByTestId(`saved-plan-card-${uniquePlanName}`);
+    await expect(savedCard).toBeVisible();
+    await savedCard.locator('button').first().click();
+    await expect(page.getByTestId(`plan-row-${swapTarget}`)).toBeVisible();
+
+    // Open in Simulator button transfers holdings cleanly
+    await page.getByTestId('plan-open-simulator-btn').click();
+    await expect(page).toHaveURL(/\/simulator$/);
+    await expect(page.getByText(new RegExp(`Loaded '${uniquePlanName}'`))).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '24-plan-opened-in-simulator.png'), fullPage: false });
+
+    // Clean up saved plan via Personalized Plan page
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Personalized Plan', exact: true }).click();
+    await page.getByRole('button', { name: `Delete saved plan ${uniquePlanName}` }).click();
+    await expect(page.getByTestId(`saved-plan-card-${uniquePlanName}`)).toBeHidden();
+  });
+
+  test('17. Asset Chart: Range buttons (1D..5Y), Line/Candlestick toggle, hover tooltip, live point append, flash, Pause & Reconnecting', async ({ page }) => {
+    await page.addInitScript(() => {
+      const instances = [];
+      class MockEventSource {
+        constructor(url) {
+          this.url = url;
+          this._listeners = {};
+          this.onerror = null;
+          instances.push(this);
+        }
+        addEventListener(type, fn) {
+          this._listeners[type] = this._listeners[type] || [];
+          this._listeners[type].push(fn);
+        }
+        close() {
+          this.closed = true;
+        }
+      }
+      window.EventSource = MockEventSource;
+      window.__emitMockSSE = (payload) => {
+        const active = instances[instances.length - 1];
+        if (!active || active.closed) return;
+        const msg = { data: JSON.stringify(payload) };
+        (active._listeners['quotes'] || []).forEach((fn) => fn(msg));
+      };
+      window.__triggerMockSSEError = () => {
+        const active = instances[instances.length - 1];
+        if (active && active.onerror) active.onerror(new Event('error'));
+      };
+    });
+
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
+    await expect(page).toHaveURL(/\/assets$/);
+
+    // Test Pause / Resume button on live controls
+    const pauseBtn = page.getByTestId('live-pause-btn');
+    await pauseBtn.click();
+    await expect(page.getByTestId('live-status-badge')).toHaveText('Paused');
+    await pauseBtn.click();
+
+    // Open RELIANCE detail modal
+    const relCard = page.locator('div.glass-card', { hasText: 'RELIANCE' }).first();
+    await relCard.getByRole('button', { name: /Chart & Metrics/i }).click();
+    const modal = page.getByTestId('asset-detail-modal');
+    await expect(modal).toBeVisible();
+
+    // Verify all 6 range buttons load cleanly (5Y, 6M, 1M, 1W, 1D)
+    for (const r of ['5Y', '6M', '1M', '1W', '1D']) {
+      await modal.getByTestId(`chart-range-${r}`).click();
+      await expect(modal.getByTestId('asset-price-chart-section')).toContainText(`(${r})`);
+      await expect(modal.getByTestId('asset-chart-point-count')).toHaveAttribute('data-range', r);
+      await expect(modal.getByTestId('asset-chart-point-count')).toContainText(/\d+ points/);
+    }
+
+    // Switch to Candlestick mode and verify candle bars & hover tooltip trigger
+    await modal.getByTestId('chart-type-candlestick').click();
+    await expect(modal.getByTestId('candlestick-bar').first()).toBeVisible({ timeout: 10000 });
+    const canvas = modal.getByTestId('asset-chart-canvas');
+    const box = await canvas.boundingBox();
+    if (box) {
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    }
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '25-asset-chart-candlestick-1d.png'), fullPage: false });
+
+    // Switch back to Line mode and verify live SSE tick flashes price AND appends new point to chart
+    await modal.getByTestId('chart-type-line').click();
+    const countTextBefore = await modal.getByTestId('asset-chart-point-count').innerText();
+    const prevPoints = parseInt(countTextBefore.match(/(\d+)\s+points/)?.[1] || '0', 10);
+
+    const t1 = new Date().toISOString();
+    const t2 = new Date(Date.now() + 5000).toISOString();
+    const makeRelPayload = (price, ts) => ({
+      fx_rate_usd_inr: 92.7,
+      fetched_at: ts,
+      disclaimer: 'Prices may be delayed. For education only.',
+      quotes: {
+        RELIANCE: {
+          symbol: 'RELIANCE',
+          name: 'Reliance Industries Ltd',
+          category: 'Indian Stocks',
+          price,
+          previous_close: 1330.0,
+          change: price - 1330.0,
+          change_pct: Number((((price - 1330.0) / 1330.0) * 100).toFixed(2)),
+          currency: 'INR',
+          fx_rate_to_inr: 1.0,
+          price_in_inr: price,
+          timestamp: ts,
+          freshness: 'Live',
+          animate: true
+        }
+      }
+    });
+
+    await page.evaluate((p) => window.__emitMockSSE(p), makeRelPayload(1355.0, t1));
+    await expect(modal.getByTestId('live-price-RELIANCE')).toHaveAttribute('data-flash', 'up');
+    await expect(modal.getByTestId('asset-chart-point-count')).toContainText('+1 live');
+
+    const countTextAfter = await modal.getByTestId('asset-chart-point-count').innerText();
+    const nextPoints = parseInt(countTextAfter.match(/(\d+)\s+points/)?.[1] || '0', 10);
+    expect(nextPoints).toBeGreaterThan(prevPoints);
+
+    await page.evaluate((p) => window.__emitMockSSE(p), makeRelPayload(1340.0, t2));
+    await expect(modal.getByTestId('live-price-RELIANCE')).toHaveAttribute('data-flash', 'down');
+    await expect(modal.getByTestId('asset-chart-point-count')).toContainText('+2 live');
+
+    await page.getByRole('button', { name: 'Close asset modal' }).click();
+
+    // Trigger SSE error -> status shows "Reconnecting" while keeping last price (₹1,340.00)
+    await page.evaluate(() => window.__triggerMockSSEError());
+    await expect(page.getByTestId('live-status-badge')).toHaveText('Reconnecting');
+    await expect(relCard.getByTestId('live-price-RELIANCE')).toContainText('₹1,340.00');
+  });
+
+  test('18. Usability: Beginner/Detailed toggle, plain-English labels, status chips, (i) tooltips & How-to-read guides', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+
+    // 1. Dashboard Detailed view: Backtest & Today's value labels, tooltips, status chips & How to read
+    await expect(page.getByText(/Backtest: how your starting amount would have grown/i)).toBeVisible();
+    await expect(page.getByText(/Today's value: your virtual holdings at the latest prices/i)).toBeVisible();
+    await expect(page.getByText('Test Verified Portfolio')).toHaveCount(0);
+
+    await page.getByTestId('value-difference-tooltip').click();
+    await expect(page.getByTestId('info-tooltip-popover')).toContainText(/Backtest shows how your starting amount/i);
+
+    await page.getByTestId('how-to-read-btn').click();
+    await expect(page.getByTestId('how-to-read-panel')).toBeVisible();
+
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '27-dashboard-detailed-usability.png'), fullPage: false });
+
+    // 2. Switch to Beginner mode -> shows 5 core cards, hides Detailed-only secondary row, persists on reload
+    await page.getByTestId('dashboard-mode-beginner').click();
+    await expect(page.getByTestId('dashboard-detailed-secondary')).toBeHidden();
+    await expect(page.getByTestId('dashboard-primary-metrics')).toContainText('Max Drawdown');
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '26-dashboard-beginner-mode.png'), fullPage: false });
+
+    await page.reload();
+    await expect(page.getByTestId('dashboard-detailed-secondary')).toBeHidden();
+    await page.getByTestId('dashboard-mode-detailed').click();
+    await expect(page.getByTestId('dashboard-detailed-secondary')).toBeVisible();
+
+    // 3. Check (i) tooltips & How to read guide on Risk Analysis, Time ROI & Personalized Plan
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Risk Analysis', exact: true }).click();
+    await expect(page.getByTestId('risk-tooltip-volatility')).toBeVisible();
+    await page.getByTestId('risk-tooltip-volatility').click();
+    await expect(page.getByTestId('info-tooltip-popover')).toContainText(/Annualized volatility/i);
+    await page.getByTestId('how-to-read-btn').click();
+    await expect(page.getByTestId('how-to-read-panel')).toBeVisible();
+
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Time ROI', exact: true }).click();
+    await expect(page.getByTestId('timeroi-tooltip-pct')).toBeVisible();
+    await page.getByTestId('how-to-read-btn').click();
+    await expect(page.getByTestId('how-to-read-panel')).toBeVisible();
+
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Personalized Plan', exact: true }).click();
+    await page.getByTestId('plan-generate-btn').click();
+    await expect(page.getByTestId('plan-tooltip-risk-score')).toBeVisible({ timeout: 10000 });
+    await page.getByTestId('how-to-read-btn').click();
+    await expect(page.getByTestId('how-to-read-panel')).toBeVisible();
+  });
+
+  test('19. Live Streaming Feel: ~1s UI batching, repeated ticks, ticks/min, updated Xs ago, 5s Live->Delayed & moving 1D window', async ({ page }) => {
+    await page.addInitScript(() => {
+      const instances = [];
+      class MockEventSource {
+        constructor(url) {
+          this.url = url;
+          this._listeners = {};
+          this.onerror = null;
+          instances.push(this);
+        }
+        addEventListener(type, fn) {
+          this._listeners[type] = this._listeners[type] || [];
+          this._listeners[type].push(fn);
+        }
+        close() {
+          this.closed = true;
+        }
+      }
+      window.EventSource = MockEventSource;
+      window.__emitMockSSE = (payload) => {
+        const active = instances[instances.length - 1];
+        if (!active || active.closed) return;
+        const msg = { data: JSON.stringify(payload) };
+        (active._listeners['quotes'] || []).forEach((fn) => fn(msg));
+      };
+    });
+
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
+    await expect(page).toHaveURL(/\/assets$/);
+
+    // Open BTC detail modal and switch chart to 1D
+    const btcCard = page.locator('div.glass-card', { hasText: 'BTC' }).first();
+    await btcCard.getByRole('button', { name: /Chart & Metrics/i }).click();
+    const modal = page.getByTestId('asset-detail-modal');
+    await expect(modal).toBeVisible();
+    await modal.getByTestId('chart-range-1D').click();
+    await expect(modal.getByTestId('asset-chart-point-count')).toHaveAttribute('data-range', '1D');
+    await expect(modal.getByTestId('asset-chart-point-count')).toContainText(/\d+ points/);
+
+    const makeWsTick = (btcPrice, ageMs = 0, tsOffsetMs = 0) => {
+      const tickIso = new Date(Date.now() - ageMs + tsOffsetMs).toISOString();
+      return {
+        fx_rate_usd_inr: 90.0,
+        fetched_at: tickIso,
+        tick_source: 'websocket',
+        disclaimer: 'Prices may be delayed. For education only.',
+        quotes: {
+          BTC: {
+            symbol: 'BTC',
+            name: 'Bitcoin (BTC)',
+            category: 'Cryptocurrencies',
+            price: btcPrice,
+            previous_close: 64500.0,
+            change: btcPrice - 64500.0,
+            change_pct: Number((((btcPrice - 64500.0) / 64500.0) * 100).toFixed(2)),
+            currency: 'USD',
+            fx_rate_to_inr: 90.0,
+            price_in_inr: btcPrice * 90.0,
+            timestamp: tickIso,
+            freshness: 'Live',
+            market_open: true,
+            data_source: 'real',
+            provider: 'Coinbase WebSocket (BTC-USD)',
+            is_realtime: true,
+            animate: true
+          },
+          RELIANCE: {
+            symbol: 'RELIANCE',
+            name: 'Reliance Industries Ltd',
+            category: 'Indian Stocks',
+            price: 1340.0,
+            previous_close: 1335.0,
+            change: 5.0,
+            change_pct: 0.37,
+            currency: 'INR',
+            fx_rate_to_inr: 1.0,
+            price_in_inr: 1340.0,
+            timestamp: tickIso,
+            freshness: 'Delayed',
+            market_open: true,
+            data_source: 'real',
+            provider: 'yfinance (RELIANCE.NS)',
+            is_realtime: false,
+            animate: true
+          },
+          NIFTY50_INDEX: {
+            symbol: 'NIFTY50_INDEX',
+            name: 'UTI Nifty 50 Index Fund (Direct)',
+            category: 'Mutual Funds',
+            price: 185.0,
+            previous_close: 184.0,
+            change: 1.0,
+            change_pct: 0.54,
+            currency: 'INR',
+            fx_rate_to_inr: 1.0,
+            price_in_inr: 185.0,
+            timestamp: tickIso,
+            freshness: 'NAV updated daily',
+            market_open: false,
+            data_source: 'real',
+            provider: 'mfapi.in',
+            is_realtime: false,
+            animate: false
+          }
+        }
+      };
+    };
+
+    const canvas = modal.getByTestId('asset-chart-canvas');
+    const modalPrice = modal.getByTestId('live-price-BTC');
+
+    // Initial tick establishes baseline + capture SVG DOM node identity and window start
+    await page.evaluate((p) => window.__emitMockSSE(p), makeWsTick(65000.0, 0, 0));
+    await expect(modalPrice).toContainText('$65,000.00');
+    await expect(modal.getByTestId('freshness-badge-live').first()).toBeVisible();
+    await expect(page.getByTestId('live-updated-ago')).toContainText(/updated \d+s ago/);
+
+    const initialWindowStart = await canvas.getAttribute('data-window-start');
+    await page.evaluate(() => {
+      window.__initialChartSvg = document.querySelector('[data-testid="asset-chart-canvas"] svg');
+    });
+
+    // Rapid burst of 3 ticks within 120ms -> batched smoothly to ~1s UI commit + ticks/min counts all arrivals
+    await page.evaluate((p) => window.__emitMockSSE(p), makeWsTick(65100.0, 0, 200));
+    await page.waitForTimeout(40);
+    await page.evaluate((p) => window.__emitMockSSE(p), makeWsTick(65200.0, 0, 400));
+    await page.waitForTimeout(40);
+    await page.evaluate((p) => window.__emitMockSSE(p), makeWsTick(65350.0, 0, 600));
+
+    await expect(modalPrice).toContainText('$65,350.00', { timeout: 3000 });
+    await expect(page.getByTestId('live-ticks-per-minute')).toContainText(/[3-9]\s+ticks\/min|\d{2,}\s+ticks\/min/);
+
+    // Repeated ticks spaced ~1.05s apart: consecutive UP -> UP -> DOWN flash sequence & moving 1D window
+    await page.waitForTimeout(1050);
+    await page.evaluate((p) => window.__emitMockSSE(p), makeWsTick(65500.0, 0, 1500));
+    await expect(modalPrice).toContainText('$65,500.00', { timeout: 3000 });
+    await expect(modalPrice).toHaveAttribute('data-flash', 'up');
+    const seqAfterUp1 = Number(await modalPrice.getAttribute('data-tick-seq'));
+
+    await page.waitForTimeout(1050);
+    await page.evaluate((p) => window.__emitMockSSE(p), makeWsTick(65750.0, 0, 2600));
+    await expect(modalPrice).toContainText('$65,750.00', { timeout: 3000 });
+    await expect(modalPrice).toHaveAttribute('data-flash', 'up');
+    const seqAfterUp2 = Number(await modalPrice.getAttribute('data-tick-seq'));
+    expect(seqAfterUp2).toBeGreaterThan(seqAfterUp1);
+
+    await page.waitForTimeout(1050);
+    await page.evaluate((p) => window.__emitMockSSE(p), makeWsTick(65150.0, 0, 3700));
+    await expect(modalPrice).toContainText('$65,150.00', { timeout: 3000 });
+    await expect(modalPrice).toHaveAttribute('data-flash', 'down');
+
+    // Confirm 1D window slid rightward (headroom +2 exceeded -> oldest point shifted off) WITHOUT redrawing whole SVG
+    const movedWindowStart = await canvas.getAttribute('data-window-start');
+    expect(movedWindowStart).not.toBe(initialWindowStart);
+    const sameSvgElement = await page.evaluate(
+      () => window.__initialChartSvg === document.querySelector('[data-testid="asset-chart-canvas"] svg')
+    );
+    expect(sameSvgElement).toBe(true);
+
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '28-live-streaming-ticks.png'), fullPage: false });
+
+    // Honest 5s threshold: tick timestamp 6s old turns BTC badge into "Delayed" while delayed stock stays "Delayed"
+    await page.waitForTimeout(1050);
+    await page.evaluate((p) => window.__emitMockSSE(p), makeWsTick(65160.0, 6500, 0));
+    await expect(modal.getByTestId('freshness-badge-delayed').first()).toBeVisible({ timeout: 3000 });
+
+    await page.getByRole('button', { name: 'Close asset modal' }).click();
+    const relCard = page.locator('div.glass-card', { hasText: 'RELIANCE' }).first();
+    await expect(relCard.getByTestId('freshness-badge-delayed').first()).toBeVisible();
+    const mfCard = page.locator('div.glass-card', { hasText: 'NIFTY50_INDEX' }).first();
+    await expect(mfCard.getByTestId('freshness-badge-nav-updated-daily').first()).toBeVisible();
+    await expect(mfCard.getByTestId('live-price-NIFTY50_INDEX')).toHaveAttribute('data-flash', 'none');
+  });
+
+  test('20. Pluggable Price Providers: Settings panel statuses, Connect broker guard & Source provider labels', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+
+    const panel = page.getByTestId('settings-providers-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText('Live Price Providers by Asset Class');
+
+    // All 6 asset classes appear with Provider, Status (Connected / Not configured / Fallback) & Freshness
+    const table = page.getByTestId('providers-status-table');
+    for (const slug of ['cryptocurrencies', 'us-stocks', 'indian-stocks', 'gold', 'forex', 'mutual-funds']) {
+      await expect(table.getByTestId(`provider-row-${slug}`)).toBeVisible();
+    }
+    await expect(table.getByTestId('provider-row-us-stocks')).toContainText(/Not configured|Fallback|Connected/);
+    await expect(table.getByTestId('provider-row-mutual-funds')).toContainText('NAV updated daily');
+
+    // Connect broker step refuses token cleanly if .env broker credentials are missing & never saves token to localStorage
+    const fakeToken = 'TEST_DAILY_TOKEN_DO_NOT_LEAK_123';
+    await page.getByTestId('broker-token-input').fill(fakeToken);
+    await page.getByTestId('broker-connect-btn').click();
+    await expect(page.getByTestId('broker-error-msg')).toContainText(/missing from backend \.env/i);
+    await expect(page.getByTestId('broker-token-input')).toHaveValue('');
+    const storedTokenInBrowser = await page.evaluate((tok) => JSON.stringify(localStorage).includes(tok), fakeToken);
+    expect(storedTokenInBrowser).toBe(false);
+
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '29-settings-providers.png'), fullPage: false });
+
+    // Explore Assets displays "Source: ..." provider name next to every asset quote
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
+    await expect(page).toHaveURL(/\/assets$/);
+    await expect(page.getByTestId('live-source-BTC').first()).toContainText(/Source:/);
+    await expect(page.getByTestId('live-source-RELIANCE').first()).toContainText(/Source:/);
+    await expect(page.getByTestId('live-source-NIFTY50_INDEX').first()).toContainText(/Source:.*mfapi\.in/i);
+  });
+
+  test('21. Personalized Plan UX: inline validation, streaming thinking stages, ₹20,000 math, remove/swap & 390px mobile layout', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Personalized Plan', exact: true }).click();
+    await expect(page).toHaveURL(/\/plan$/);
+
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '30-plan-form.png'), fullPage: false });
+
+    // 1. Invalid amount (< ₹1,000) shows friendly inline message and disables Generate button
+    const amtInput = page.getByTestId('plan-amount-input');
+    const genBtn = page.getByTestId('plan-generate-btn');
+    await amtInput.fill('500');
+    await expect(page.getByTestId('plan-amount-error')).toContainText(/₹1,000/);
+    await expect(genBtn).toBeDisabled();
+
+    // 2. Valid ₹20,000 (formatted with commas), Moderate risk card, 3 years
+    await amtInput.fill('20000');
+    await expect(amtInput).toHaveValue('20,000');
+    await expect(page.getByTestId('plan-amount-error')).toBeHidden();
+    await page.getByTestId('plan-risk-moderate').click();
+    await page.getByTestId('plan-years-slider').fill('3');
+    await expect(page.getByTestId('plan-years-display')).toContainText('3 Years');
+    await expect(genBtn).toBeEnabled();
+
+    // 3. Click Generate -> thinking panel + stages + skeleton placeholder appear before result
+    await genBtn.click();
+    const thinkingPanel = page.getByTestId('plan-thinking-panel');
+    await expect(thinkingPanel).toBeVisible();
+    await expect(page.getByTestId('plan-skeleton-loader')).toBeVisible();
+    for (const st of ['validating', 'mix', 'comparing', 'caps', 'outcomes', 'reasons']) {
+      await expect(thinkingPanel.getByTestId(`thinking-stage-${st}`)).toBeVisible();
+    }
+    await expect(thinkingPanel.getByTestId('thinking-stage-validating')).toHaveAttribute('data-status', 'done', { timeout: 4000 });
+    await thinkingPanel.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '31-plan-thinking.png'), fullPage: false });
+
+    // 4. Wait for fade-in result after min 2.5s UX pause
+    const resultSec = page.getByTestId('plan-result-section');
+    await expect(resultSec).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('plan-risk-meter')).toBeVisible();
+    await expect(page.getByTestId('plan-outcome-range')).toContainText('Poor Case');
+    await expect(page.getByTestId('plan-outcome-range')).toContainText('Typical Case');
+    await expect(page.getByTestId('plan-outcome-range')).toContainText('Good Case');
+    await expect(page.getByTestId('plan-outcome-range')).toContainText('hypothetical, not guaranteed');
+    await expect(page.getByTestId('plan-backtest-card')).toContainText(/Worst drawdown/i);
+
+    // Verify 1280x720 first-screen visibility (summary, donut, and first asset cards without scrolling) & no horizontal overflow
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(350);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    const summaryBox = await page.getByTestId('plan-summary-strip').boundingBox();
+    const donutBox = await page.getByTestId('plan-donut-card').boundingBox();
+    const firstCardBox = await page.getByTestId('plan-holdings-list').locator('[data-testid^="plan-row-"]').first().boundingBox();
+    expect(summaryBox.y).toBeLessThan(720);
+    expect(donutBox.y).toBeLessThan(720);
+    expect(firstCardBox.y).toBeLessThan(720);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'plan-after-1280x720.png'), fullPage: false });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '32-plan-result.png'), fullPage: true });
+
+    // Verify 1920x1080 layout & capture after screenshot
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'plan-after-1920x1080.png'), fullPage: false });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 5. Verify rendered asset card weights sum to 100% and rupee amounts sum to ₹20,000
+    const cards = page.getByTestId('plan-holdings-list').locator('[data-testid^="plan-row-"]');
+    const cardCount = await cards.count();
+    expect(cardCount).toBeGreaterThanOrEqual(3);
+
+    let totalWeight = 0;
+    let totalRupees = 0;
+    for (let i = 0; i < cardCount; i++) {
+      const cardText = await cards.nth(i).innerText();
+      const wMatch = cardText.match(/(\d+(?:\.\d+)?)%\s*\n?\s*Weight/i);
+      const amtMatch = cardText.match(/Amount\s*\n?\s*₹([\d,]+(?:\.\d+)?)/i);
+      expect(wMatch).not.toBeNull();
+      expect(amtMatch).not.toBeNull();
+      totalWeight += Number(wMatch[1]);
+      totalRupees += Number(amtMatch[1].replace(/,/g, ''));
+    }
+    expect(Math.abs(totalWeight - 100)).toBeLessThanOrEqual(0.2);
+    expect(Math.abs(totalRupees - 20000)).toBeLessThanOrEqual(2);
+
+    // Inspect reason (i) tooltip on first card
+    const firstCard = cards.first();
+    await firstCard.locator('[data-testid^="plan-reason-tooltip-"]').click();
+    await expect(page.getByTestId('info-tooltip-popover')).toContainText(/volatility/i);
+
+    // 6. Verify remove & swap work properly after redesign
+    const lastSym = (await cards.last().locator('[data-testid^="plan-asset-btn-"]').innerText()).trim();
+    await page.getByTestId(`plan-remove-${lastSym}`).click();
+    await expect(page.getByTestId('plan-comparison-panel')).toBeVisible();
+    await expect(page.getByTestId(`plan-row-${lastSym}`)).toBeHidden();
+
+    const firstSym = (await cards.first().locator('[data-testid^="plan-asset-btn-"]').innerText()).trim();
+    const swapTarget = firstSym === 'USDINR' ? 'TCS' : 'USDINR';
+    await page.getByTestId(`plan-swap-select-${firstSym}`).selectOption(swapTarget);
+    await page.getByTestId(`plan-swap-btn-${firstSym}`).click();
+    await expect(page.getByTestId(`plan-row-${swapTarget}`)).toBeVisible();
+
+    // 7. Mobile readability check at 390x844 (zero horizontal overflow) + after screenshot
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(300);
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    expect(hasHorizontalOverflow).toBe(false);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'plan-after-390x844.png'), fullPage: false });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '33-plan-mobile-390.png'), fullPage: false });
   });
 });

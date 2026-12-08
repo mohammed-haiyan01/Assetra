@@ -66,6 +66,7 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   const messagesEndRef = useRef(null);
   const handledInitialRef = useRef('');
   const userActedRef = useRef(false);
+  const pendingCreateRef = useRef(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -155,15 +156,24 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
       abortRef.current.abort();
     }
     setChatError('');
-    try {
-      const created = await api.createConversation();
-      setActiveConvId(created.id);
-      setMessages([WELCOME_MESSAGE]);
-      await loadConversationsList();
-    } catch {
-      setActiveConvId(null);
-      setMessages([WELCOME_MESSAGE]);
-    }
+    setActiveConvId(null);
+    setMessages([WELCOME_MESSAGE]);
+
+    const createPromise = api.createConversation()
+      .then(async (created) => {
+        if (pendingCreateRef.current === createPromise) {
+          setActiveConvId(created.id);
+          await loadConversationsList();
+        }
+        return created.id;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (pendingCreateRef.current === createPromise) {
+          pendingCreateRef.current = null;
+        }
+      });
+    pendingCreateRef.current = createPromise;
   };
 
   const handleDeleteConversation = async (id, e) => {
@@ -209,7 +219,7 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
     }
 
     setChatError('');
-    const targetConvId = overrideConvId !== undefined ? overrideConvId : activeConvId;
+    let targetConvId = overrideConvId !== undefined ? overrideConvId : activeConvId;
 
     const userMsg = {
       id: `user-${Date.now()}`,
@@ -235,6 +245,9 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
     abortRef.current = controller;
 
     try {
+      if (overrideConvId === undefined && targetConvId === null && pendingCreateRef.current) {
+        targetConvId = await pendingCreateRef.current;
+      }
       await api.streamAI({
         question: text,
         conversationId: targetConvId,

@@ -24,6 +24,8 @@ import {
   Tooltip,
   ResponsiveContainer
 } from 'recharts';
+import { HowToReadPanel, InfoTooltip, StatusChip } from '../components/HelpUI';
+import { getStatusChip, METRIC_EXPLANATIONS, PAGE_GUIDES } from '../config/uiExplanations';
 import { api } from '../services/api';
 import { formatMoney, currencySymbol } from '../utils/formatters';
 
@@ -315,10 +317,22 @@ export default function TimeROIView({ currentPortfolio, onAskAI }) {
             </div>
           )}
 
+          <HowToReadPanel guide={PAGE_GUIDES.timeRoi} />
+
           {/* Top KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 font-mono">
             <div className="glass-card p-5 rounded-2xl border border-emerald-900/50">
-              <span className="text-[11px] text-slate-400 uppercase block">Total Tracked Time</span>
+              <span className="text-[11px] text-slate-300 uppercase flex items-center gap-1.5">
+                <span>Total Tracked Time</span>
+                <InfoTooltip
+                  definition={METRIC_EXPLANATIONS.time_roi_total.definition}
+                  hint={METRIC_EXPLANATIONS.time_roi_total.hint}
+                  testId="timeroi-tooltip-total"
+                />
+              </span>
+              <span className="text-[11px] font-sans text-slate-400 block mt-0.5">
+                {METRIC_EXPLANATIONS.time_roi_total.plain}
+              </span>
               <span data-testid="card-total-time" className="text-2xl font-bold text-slate-100 mt-1.5 block">
                 {formatHours(summary.total_hours)}
               </span>
@@ -328,7 +342,17 @@ export default function TimeROIView({ currentPortfolio, onAskAI }) {
             </div>
 
             <div className="glass-card p-5 rounded-2xl border border-[#10B981]/35">
-              <span className="text-[11px] text-slate-400 uppercase block">Productive Time</span>
+              <span className="text-[11px] text-slate-300 uppercase flex items-center gap-1.5">
+                <span>Productive Time</span>
+                <InfoTooltip
+                  definition={METRIC_EXPLANATIONS.time_roi_productive.definition}
+                  hint={METRIC_EXPLANATIONS.time_roi_productive.hint}
+                  testId="timeroi-tooltip-productive"
+                />
+              </span>
+              <span className="text-[11px] font-sans text-slate-400 block mt-0.5">
+                {METRIC_EXPLANATIONS.time_roi_productive.plain}
+              </span>
               <span data-testid="card-productive-time" className="text-2xl font-bold text-[#10B981] mt-1.5 block">
                 {formatHours(summary.productive_hours)}
               </span>
@@ -338,7 +362,23 @@ export default function TimeROIView({ currentPortfolio, onAskAI }) {
             </div>
 
             <div className="glass-card p-5 rounded-2xl border border-[#10B981]/35">
-              <span className="text-[11px] text-slate-400 uppercase block">Time ROI</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-300 uppercase flex items-center gap-1.5">
+                  <span>Time ROI</span>
+                  <InfoTooltip
+                    definition={METRIC_EXPLANATIONS.time_roi_pct.definition}
+                    hint={METRIC_EXPLANATIONS.time_roi_pct.hint}
+                    testId="timeroi-tooltip-pct"
+                  />
+                </span>
+                <StatusChip {...(() => {
+                  const c = getStatusChip('time_roi_pct', summary.time_roi_pct);
+                  return { status: c.label, tone: c.tone, rule: c.rule };
+                })()} />
+              </div>
+              <span className="text-[11px] font-sans text-slate-400 block mt-0.5">
+                {METRIC_EXPLANATIONS.time_roi_pct.plain}
+              </span>
               <span data-testid="card-time-roi-pct" className="text-2xl font-bold text-emerald-300 mt-1.5 block">
                 {summary.time_roi_pct}%
               </span>

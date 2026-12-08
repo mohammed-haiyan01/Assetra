@@ -19,6 +19,12 @@ export const api = {
     return res.json();
   },
 
+  async getAssetChart(symbol, range = '1Y') {
+    const res = await fetch(`${API_BASE}/assets/${encodeURIComponent(symbol)}/chart?range=${encodeURIComponent(range)}`);
+    if (!res.ok) throw new Error(`Failed to fetch chart for ${symbol}`);
+    return res.json();
+  },
+
   async getCategories() {
     const res = await fetch(`${API_BASE}/assets/categories`);
     if (!res.ok) throw new Error('Failed to fetch categories');
@@ -270,6 +276,166 @@ export const api = {
   async getMLVolatilityForecastAll() {
     const res = await fetch(`${API_BASE}/ml/volatility-forecast-all`);
     if (!res.ok) throw new Error('Failed to run multi-asset volatility forecast summary');
+    return res.json();
+  },
+
+  // Live Quotes & Watchlist
+  async getLiveQuotes(symbols = [], refresh = false) {
+    const params = new URLSearchParams();
+    if (symbols && symbols.length > 0) params.set('symbols', symbols.join(','));
+    if (refresh) params.set('refresh', 'true');
+    const res = await fetch(`${API_BASE}/quotes?${params.toString()}`);
+    if (!res.ok) throw new Error('Failed to fetch live quotes');
+    return res.json();
+  },
+
+  async getWatchlist() {
+    const res = await fetch(`${API_BASE}/watchlist`);
+    if (!res.ok) throw new Error('Failed to load watchlist');
+    return res.json();
+  },
+
+  async addToWatchlist(symbol) {
+    const res = await fetch(`${API_BASE}/watchlist/${encodeURIComponent(symbol)}`, { method: 'POST' });
+    if (!res.ok) throw new Error(`Failed to add ${symbol} to watchlist`);
+    return res.json();
+  },
+
+  async removeFromWatchlist(symbol) {
+    const res = await fetch(`${API_BASE}/watchlist/${encodeURIComponent(symbol)}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error(`Failed to remove ${symbol} from watchlist`);
+    return res.json();
+  },
+
+  // Personalized Plans
+  async generatePlan(payload) {
+    const res = await fetch(`${API_BASE}/plans/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to generate personalized plan' }));
+      throw new Error(err.detail || 'Failed to generate personalized plan');
+    }
+    return res.json();
+  },
+
+  async streamGeneratePlan(payload, { onEvent, signal } = {}) {
+    const res = await fetch(`${API_BASE}/plans/generate/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Could not generate your plan right now.' }));
+      throw new Error(err.detail || 'Could not generate your plan right now.');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let currentEvent = 'message';
+    let completedPayload = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+          currentEvent = 'message';
+          continue;
+        }
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+          try {
+            const parsed = JSON.parse(jsonStr);
+            if (currentEvent === 'error') {
+              throw new Error(parsed?.detail || 'Could not generate your plan right now.');
+            }
+            if (currentEvent === 'complete') {
+              completedPayload = parsed;
+            }
+            if (onEvent) onEvent({ type: currentEvent, data: parsed });
+          } catch (e) {
+            if (currentEvent === 'error') throw e;
+          }
+        }
+      }
+    }
+    return completedPayload;
+  },
+
+  async recalculatePlan(payload) {
+    const res = await fetch(`${API_BASE}/plans/recalculate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to recalculate plan' }));
+      throw new Error(err.detail || 'Failed to recalculate plan');
+    }
+    return res.json();
+  },
+
+  async getSavedPlans() {
+    const res = await fetch(`${API_BASE}/plans`);
+    if (!res.ok) throw new Error('Failed to fetch saved plans');
+    return res.json();
+  },
+
+  async savePlan(payload) {
+    const res = await fetch(`${API_BASE}/plans`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to save plan' }));
+      throw new Error(err.detail || 'Failed to save plan');
+    }
+    return res.json();
+  },
+
+  async deleteSavedPlan(id) {
+    const res = await fetch(`${API_BASE}/plans/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete saved plan');
+    return res.json();
+  },
+
+  // Pluggable Price Providers & Daily Broker Session
+  async getProvidersStatus() {
+    const res = await fetch(`${API_BASE}/providers/status`);
+    if (!res.ok) throw new Error('Failed to load provider status');
+    return res.json();
+  },
+
+  async connectBrokerToken(accessToken) {
+    const res = await fetch(`${API_BASE}/providers/broker/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access_token: accessToken })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || 'Failed to connect broker session');
+    }
+    return data;
+  },
+
+  async disconnectBrokerToken() {
+    const res = await fetch(`${API_BASE}/providers/broker/disconnect`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to disconnect broker session');
     return res.json();
   }
 };

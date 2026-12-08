@@ -19,13 +19,21 @@ import {
 } from 'recharts';
 import RiskBadge from '../components/RiskBadge';
 import DataSourceBadge from '../components/DataSourceBadge';
+import {
+  LiveStreamControls,
+  LivePriceValue,
+  LiveMetaRow,
+  WatchlistStarButton
+} from '../components/LivePriceComponents';
+import { useLiveQuotes } from '../context/LiveQuotesContext';
 import { api } from '../services/api';
 import {
   CATEGORY_ORDER,
   CATEGORY_COLORS,
   formatMoney,
   formatNativeAssetPrice,
-  currencySymbol
+  currencySymbol,
+  computeLivePortfolioSummary
 } from '../utils/formatters';
 
 export default function PortfolioSimulatorView({
@@ -34,12 +42,15 @@ export default function PortfolioSimulatorView({
   savedSimulations,
   pendingAssetToAdd,
   onClearPendingAsset,
+  pendingPlan,
+  onClearPendingPlan,
   onSavePortfolio,
   onSelectPortfolio,
   onDeletePortfolio,
   onAskAI,
   defaultCurrency = 'INR'
 }) {
+  const { quotes, fxRateUsdInr, registerScreenSymbols } = useLiveQuotes();
   const [portfolioName, setPortfolioName] = useState('Global 6-Asset Portfolio');
   const [baseCurrency, setBaseCurrency] = useState(defaultCurrency);
   const [initialAmount, setInitialAmount] = useState(100000);
@@ -94,6 +105,31 @@ export default function PortfolioSimulatorView({
     });
     if (onClearPendingAsset) onClearPendingAsset();
   }, [pendingAssetToAdd]);
+
+  // Handle Personalized Plan opened in Simulator
+  useEffect(() => {
+    if (!pendingPlan || !pendingPlan.items?.length) return;
+    const amt = Number(pendingPlan.amount_inr || 20000);
+    setPortfolioName(pendingPlan.name || 'Personalized Plan');
+    setBaseCurrency('INR');
+    setInitialAmount(amt);
+    setAllocationMode('weight');
+    setAllocations(
+      pendingPlan.items.map((it) => ({
+        symbol: it.symbol,
+        weight: Number(it.weight_pct),
+        amount: Math.round(((Number(it.weight_pct) || 0) / 100.0) * amt * 100) / 100
+      }))
+    );
+    setSimulationResult(null);
+    setErrorMsg('');
+    setSaveSuccess(`Loaded '${pendingPlan.name || 'Personalized Plan'}' into Simulator. Click Simulate & Save to persist.`);
+    if (onClearPendingPlan) onClearPendingPlan();
+  }, [pendingPlan]);
+
+  useEffect(() => {
+    registerScreenSymbols(allocations.map((a) => a.symbol));
+  }, [allocations, registerScreenSymbols]);
 
   const assetMap = {};
   (allAssets || []).forEach((a) => {
@@ -283,9 +319,53 @@ export default function PortfolioSimulatorView({
   };
 
   const ccySym = currencySymbol(baseCurrency);
+  const simAllocRows = (simulationResult?.allocations && simulationResult.allocations.length > 0)
+    ? simulationResult.allocations
+    : allocations.map((it) => {
+        const asset = assetMap[it.symbol] || {
+          name: it.symbol,
+          category: 'Asset',
+          current_price: 1000,
+          currency: 'INR',
+          fx_rate_to_inr: 1,
+          unit_label: 'Units',
+          allow_fractional: true
+        };
+        const pBase = getPriceInBase(asset);
+        const allocAmt = allocationMode === 'amount'
+          ? (parseFloat(it.amount) || 0)
+          : ((parseFloat(it.weight) || 0) / 100.0) * initialAmount;
+        const allowFrac = asset.allow_fractional !== false;
+        const rawU = allocAmt / Math.max(pBase, 1e-8);
+        const wholeApplied = !allowFrac && allocAmt >= pBase;
+        const unitsVal = wholeApplied ? Math.floor(rawU) : rawU;
+        const cashRes = wholeApplied ? Math.max(0, allocAmt - unitsVal * pBase) : 0;
+        return {
+          symbol: it.symbol,
+          name: asset.name,
+          category: asset.category,
+          weight_pct: it.weight,
+          allocated_amount: allocAmt,
+          native_price: asset.current_price,
+          native_currency: asset.currency,
+          unit_label: asset.unit_label,
+          units: unitsVal,
+          cash_residual: cashRes
+        };
+      });
+
+  const livePortSummary = computeLivePortfolioSummary(
+    simAllocRows,
+    quotes,
+    simulationResult?.currency || baseCurrency,
+    fxRateUsdInr
+  );
+  const simTodayPos = livePortSummary.todayPnlAmount >= 0;
 
   return (
     <div className="space-y-6">
+      <LiveStreamControls />
+
       {/* Simulator Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-navy-900 to-slate-900 border border-slate-800">
         <div>
@@ -560,13 +640,16 @@ export default function PortfolioSimulatorView({
                         <DataSourceBadge dataSource={asset.data_source} provider={asset.source_provider} compact />
                       </div>
 
-                      <button
-                        onClick={() => handleRemoveAsset(item.symbol)}
-                        className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
-                        title="Remove asset"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <WatchlistStarButton symbol={item.symbol} />
+                        <button
+                          onClick={() => handleRemoveAsset(item.symbol)}
+                          className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
+                          title="Remove asset"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     {allocationMode === 'weight' ? (
@@ -613,10 +696,19 @@ export default function PortfolioSimulatorView({
                     )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 pt-1 font-mono">
-                      <span>
-                        {asset.price_label}: {formatNativeAssetPrice(asset.current_price, asset.currency)}
-                        {asset.currency !== baseCurrency && ` (≈ ${formatMoney(priceBase, baseCurrency)})`}
-                      </span>
+                      <div>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{asset.price_label}:</span>
+                          <LivePriceValue
+                            symbol={item.symbol}
+                            fallbackPrice={asset.current_price}
+                            currency={asset.currency}
+                            category={asset.category}
+                            className="text-slate-200 font-semibold"
+                          />
+                        </span>
+                        <LiveMetaRow symbol={item.symbol} category={asset.category} compact />
+                      </div>
                       <span className="text-slate-200">
                         {formatMoney(allocatedVal, baseCurrency)} →{' '}
                         <strong className="text-cyan-300">
@@ -799,6 +891,100 @@ export default function PortfolioSimulatorView({
               </p>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Live Holdings Table & Indicative Valuation */}
+      <div
+        data-testid="simulator-holdings-table"
+        className="glass-card rounded-2xl p-5 border border-slate-800 space-y-4"
+      >
+        <div
+          data-testid="simulator-indicative-card"
+          className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800"
+        >
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-slate-100">Virtual Holdings — Live Quote &amp; Indicative Valuation</h3>
+              <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                Hypothetical simulation
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Prices may be delayed. For education only. No real orders or buy/sell actions exist on Assetra.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 font-mono">
+            <div className="text-right">
+              <span className="text-[10px] uppercase text-slate-400 block">Indicative current value</span>
+              <span className="text-base font-bold text-slate-100">
+                {formatMoney(livePortSummary.indicativeCurrentValue, simulationResult?.currency || baseCurrency)}
+              </span>
+            </div>
+            <div className="text-right">
+              <span className="text-[10px] uppercase text-slate-400 block">Today&apos;s P&amp;L</span>
+              <span className={`text-sm font-bold ${simTodayPos ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {simTodayPos ? '+' : ''}{formatMoney(livePortSummary.todayPnlAmount, simulationResult?.currency || baseCurrency)} ({simTodayPos ? '+' : ''}{livePortSummary.todayPnlPct.toFixed(2)}%)
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400 font-mono text-[11px]">
+                <th className="py-2.5 px-3">Holding</th>
+                <th className="py-2.5 px-3 text-right">Weight</th>
+                <th className="py-2.5 px-3 text-right">Units</th>
+                <th className="py-2.5 px-3 text-right">Live Quote &amp; Freshness</th>
+                <th className="py-2.5 px-3 text-right">Indicative current value</th>
+                <th className="py-2.5 px-3 text-right">Today&apos;s P&amp;L</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60 font-mono">
+              {simAllocRows.map((row) => {
+                const h = livePortSummary.perHolding[row.symbol] || {
+                  indicativeValue: row.allocated_amount,
+                  todayPnl: 0,
+                  todayPnlPct: 0
+                };
+                const hPos = (h.todayPnl || 0) >= 0;
+                const displayCcy = simulationResult?.currency || baseCurrency;
+                return (
+                  <tr key={row.symbol} className="hover:bg-slate-900/50">
+                    <td className="py-2.5 px-3">
+                      <span className="font-bold text-slate-100 block">{row.symbol}</span>
+                      <span className="text-[10px] text-slate-400 font-sans">{row.name}</span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-300">{row.weight_pct}%</td>
+                    <td className="py-2.5 px-3 text-right text-cyan-300">
+                      {Number(row.units).toFixed(4)} <span className="text-[10px] text-slate-500">{row.unit_label}</span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right">
+                      <div className="flex flex-col items-end">
+                        <LivePriceValue
+                          symbol={row.symbol}
+                          fallbackPrice={row.native_price}
+                          currency={row.native_currency}
+                          category={row.category}
+                          className="text-slate-100 font-semibold"
+                        />
+                        <LiveMetaRow symbol={row.symbol} category={row.category} compact />
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-semibold text-slate-100">
+                      {formatMoney(h.indicativeValue, displayCcy)}
+                    </td>
+                    <td className={`py-2.5 px-3 text-right font-semibold ${hPos ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {hPos ? '+' : ''}{formatMoney(h.todayPnl, displayCcy)} ({hPos ? '+' : ''}{Number(h.todayPnlPct).toFixed(2)}%)
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

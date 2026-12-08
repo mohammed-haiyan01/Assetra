@@ -10,10 +10,12 @@ export default function Header({
   currentUser,
   onOpenAI,
   onOpenLogin,
-  onOpenMobileMenu
+  onOpenMobileMenu,
+  isTouchOnly = false
 }) {
   const titles = {
     dashboard: 'Executive Financial Dashboard',
+    plan: 'Personalized Educational Plan',
     assets: 'Multi-Asset Information Hub',
     simulator: 'Unified Portfolio Simulator',
     risk: 'Quantitative Risk Analysis',
@@ -34,10 +36,10 @@ export default function Header({
   return (
     <header className="h-16 bg-[#0B1914]/90 backdrop-blur-md border-b border-emerald-950 px-4 sm:px-6 flex items-center justify-between shrink-0 gap-3">
       <div className="flex items-center gap-3 min-w-0">
-        {/* Hamburger visible below 768px (md:hidden) */}
+        {/* Hamburger visible below 768px (md:hidden) or on touch-only devices */}
         <button
           onClick={onOpenMobileMenu}
-          className="md:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-emerald-950 transition-colors"
+          className={`${isTouchOnly ? 'inline-flex' : 'md:hidden'} p-2 rounded-xl text-slate-300 hover:text-white hover:bg-emerald-950 transition-colors`}
           aria-label="Open navigation menu"
         >
           <Menu className="w-5 h-5" />
