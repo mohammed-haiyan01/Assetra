@@ -134,19 +134,16 @@ export default function ExploreAssetsView({ assets, onAddToSimulation, onAskAI }
         )}
       </section>
 
-      {/* Header and Search */}
+      {/* Search and Universe Summary */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-bold text-slate-100">Multi-Asset Information Hub</h2>
-            <DataSourceBadge
-              dataSource={(assets || []).some((a) => a.data_source === 'synthetic') ? 'synthetic' : 'real'}
-              provider="yfinance + AMFI mfapi.in"
-            />
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <p className="text-xs text-slate-400">
             Explore 18 assets across 6 asset classes with native currencies, market calendars, and asset-specific metrics.
           </p>
+          <DataSourceBadge
+            dataSource={(assets || []).some((a) => a.data_source === 'synthetic') ? 'synthetic' : 'real'}
+            provider="yfinance + AMFI mfapi.in"
+          />
         </div>
 
         <div className="relative w-full md:w-72">

@@ -55,20 +55,32 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     const mainContent = page.locator('main');
     await expect(desktopSidebar).toBeVisible();
 
-    // 1. Default state: icon-only (~64px wide), labels hidden, active link highlighted
+    // 1. Default state: icon-only (~64px wide), labels & headings hidden, thin dividers & tooltips shown, active link highlighted
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false');
     await expect(desktopSidebar).toHaveAttribute('data-pinned', 'false');
     await expect(desktopSidebar.getByTestId('sidebar-active-indicator-dashboard')).toBeVisible();
+    await expect(desktopSidebar.getByTestId('sidebar-heading-start')).toHaveCount(0);
+    await expect(desktopSidebar.getByTestId('sidebar-divider-markets')).toBeVisible();
+    await expect(desktopSidebar.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('title', 'Dashboard');
     const collapsedBox = await desktopSidebar.boundingBox();
     expect(collapsedBox.width).toBeLessThanOrEqual(72);
 
     const mainBoxBefore = await mainContent.boundingBox();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-sidebar-collapsed.png'), fullPage: false });
 
-    // 2. Hover expands sidebar smoothly (~256px) AND pushes the main interface right alongside it
+    // 2. Hover expands sidebar smoothly (~256px), reveals section headings + bottom Settings, AND pushes the main interface right alongside it
     await desktopSidebar.hover();
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
     await page.waitForTimeout(260);
+    await expect(desktopSidebar.getByTestId('sidebar-heading-start')).toHaveText('Start');
+    await expect(desktopSidebar.getByTestId('sidebar-heading-markets')).toHaveText('Markets');
+    await expect(desktopSidebar.getByTestId('sidebar-heading-analyse')).toHaveText('Analyse');
+    await expect(desktopSidebar.getByTestId('sidebar-heading-time')).toHaveText('Time');
+    await expect(desktopSidebar.getByTestId('sidebar-heading-intelligence')).toHaveText('Intelligence');
+    await expect(desktopSidebar.getByTestId('sidebar-heading-learn')).toHaveText('Learn');
+    const learnBox = await desktopSidebar.getByTestId('sidebar-section-learn').boundingBox();
+    const pinnedSettingsBox = await desktopSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
+    expect(pinnedSettingsBox.y).toBeGreaterThan(learnBox.y);
     const expandedHoverBox = await desktopSidebar.boundingBox();
     expect(expandedHoverBox.width).toBeGreaterThanOrEqual(240);
 
@@ -146,6 +158,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await acceptAdvisoryConsent(page);
     await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
     await expect(page).toHaveURL(/\/assets$/);
+    await expect(page.getByText('Multi-Asset Information Hub')).toHaveCount(1);
 
     const searchInput = page.getByPlaceholder('Search symbol, name, or class...');
     const samples = [
@@ -685,6 +698,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await acceptAdvisoryConsent(page);
     await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
     await expect(page).toHaveURL(/\/assets$/);
+    await expect(page.getByText('Multi-Asset Information Hub')).toHaveCount(1);
 
     const nowIso = new Date().toISOString();
     const basePayload = (btcPrice, mfNav) => ({
@@ -868,6 +882,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await acceptAdvisoryConsent(page);
     await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
     await expect(page).toHaveURL(/\/assets$/);
+    await expect(page.getByText('Multi-Asset Information Hub')).toHaveCount(1);
 
     // Test Pause / Resume button on live controls
     const pauseBtn = page.getByTestId('live-pause-btn');
@@ -1028,6 +1043,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await acceptAdvisoryConsent(page);
     await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Explore Assets', exact: true }).click();
     await expect(page).toHaveURL(/\/assets$/);
+    await expect(page.getByText('Multi-Asset Information Hub')).toHaveCount(1);
 
     // Open BTC detail modal and switch chart to 1D
     const btcCard = page.locator('div.glass-card', { hasText: 'BTC' }).first();

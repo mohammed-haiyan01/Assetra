@@ -20,19 +20,61 @@ import {
   X
 } from 'lucide-react';
 
+export const NAV_SECTIONS = [
+  {
+    id: 'start',
+    title: 'Start',
+    items: [
+      { id: 'dashboard', path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'plan', path: '/plan', label: 'Personalized Plan', icon: Target },
+    ],
+  },
+  {
+    id: 'markets',
+    title: 'Markets',
+    items: [
+      { id: 'assets', path: '/assets', label: 'Explore Assets', icon: Compass },
+    ],
+  },
+  {
+    id: 'analyse',
+    title: 'Analyse',
+    items: [
+      { id: 'simulator', path: '/simulator', label: 'Portfolio Simulator', icon: Sliders },
+      { id: 'scenarios', path: '/scenarios', label: 'Scenario Comparison', icon: GitCompare },
+      { id: 'risk', path: '/risk', label: 'Risk Analysis', icon: ShieldCheck },
+    ],
+  },
+  {
+    id: 'time',
+    title: 'Time',
+    items: [
+      { id: 'time-roi', path: '/time-roi', label: 'Time ROI', icon: Clock },
+      { id: 'productivity', path: '/productivity', label: 'Productivity', icon: CheckSquare },
+    ],
+  },
+  {
+    id: 'intelligence',
+    title: 'Intelligence',
+    items: [
+      { id: 'ml-insights', path: '/ml-insights', label: 'ML Insights', icon: BrainCircuit, badge: 'ML', isAI: true },
+      { id: 'assistant', path: '/assistant', label: 'AI Assistant', icon: Bot, badge: 'AI', isAI: true },
+    ],
+  },
+  {
+    id: 'learn',
+    title: 'Learn',
+    items: [
+      { id: 'learning', path: '/learning', label: 'Financial Learning', icon: BookOpen },
+    ],
+  },
+];
+
+export const SETTINGS_ITEM = { id: 'settings', path: '/settings', label: 'Settings', icon: Settings };
+
 export const NAV_ITEMS = [
-  { id: 'dashboard', path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'plan', path: '/plan', label: 'Personalized Plan', icon: Target },
-  { id: 'assets', path: '/assets', label: 'Explore Assets', icon: Compass },
-  { id: 'simulator', path: '/simulator', label: 'Portfolio Simulator', icon: Sliders },
-  { id: 'risk', path: '/risk', label: 'Risk Analysis', icon: ShieldCheck },
-  { id: 'scenarios', path: '/scenarios', label: 'Scenario Comparison', icon: GitCompare },
-  { id: 'time-roi', path: '/time-roi', label: 'Time ROI', icon: Clock },
-  { id: 'productivity', path: '/productivity', label: 'Productivity', icon: CheckSquare },
-  { id: 'ml-insights', path: '/ml-insights', label: 'ML Insights', icon: BrainCircuit, badge: 'ML', isAI: true },
-  { id: 'assistant', path: '/assistant', label: 'AI Assistant', icon: Bot, badge: 'AI', isAI: true },
-  { id: 'learning', path: '/learning', label: 'Financial Learning', icon: BookOpen },
-  { id: 'settings', path: '/settings', label: 'Settings', icon: Settings },
+  ...NAV_SECTIONS.flatMap((section) => section.items),
+  SETTINGS_ITEM,
 ];
 
 export default function Sidebar({
@@ -97,148 +139,180 @@ export default function Sidebar({
 
   useEffect(() => () => cancelPendingCollapse(), []);
 
+  const renderNavItem = (item, collapsed, mobileMode) => {
+    const Icon = item.icon;
+    return (
+      <div key={item.id} className="relative group">
+        <NavLink
+          to={item.path}
+          onClick={() => mobileMode && setMobileOpen(false)}
+          aria-label={item.label}
+          title={item.label}
+          className={({ isActive }) =>
+            `w-full h-[30px] flex items-center ${collapsed ? 'justify-center px-2' : 'justify-between px-3'} rounded-lg text-sm font-medium transition-colors relative ${
+              isActive
+                ? item.isAI
+                  ? 'bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/45 shadow-sm'
+                  : 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/35 shadow-sm'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-emerald-950/60 border border-transparent'
+            }`
+          }
+        >
+          {({ isActive }) => (
+            <>
+              {isActive && (
+                <span
+                  data-testid={`sidebar-active-indicator-${item.id}`}
+                  className={`absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full ${item.isAI ? 'bg-[#7C3AED]' : 'bg-[#10B981]'}`}
+                />
+              )}
+              <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-2.5 min-w-0'}`}>
+                <Icon
+                  className={`w-[17px] h-[17px] shrink-0 ${
+                    isActive
+                      ? item.isAI
+                        ? 'text-violet-400'
+                        : 'text-[#10B981]'
+                      : 'text-slate-400 group-hover:text-slate-200'
+                  }`}
+                />
+                {!collapsed && <span className="truncate text-[13px]">{item.label}</span>}
+              </div>
+              {!collapsed && item.badge && (
+                <span className="flex items-center gap-1 text-[10px] font-semibold bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/40 px-1.5 py-0.5 rounded-md font-mono shrink-0">
+                  <Sparkles className="w-2.5 h-2.5 text-violet-400" />
+                  {item.badge}
+                </span>
+              )}
+            </>
+          )}
+        </NavLink>
+      </div>
+    );
+  };
+
   const renderSidebarContent = (mobileMode = false) => {
     const collapsed = !mobileMode && !isExpandedDesktop;
 
     return (
-      <div className="flex flex-col justify-between h-full overflow-hidden">
-        <div>
-          {/* Brand Header */}
-          <div className={`h-16 flex items-center border-b border-emerald-950 ${collapsed ? 'justify-center px-2' : 'justify-between px-4'}`}>
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-[#10B981] flex items-center justify-center text-[#07110D] font-black shadow-lg shadow-[#10B981]/20 shrink-0">
-                <TrendingUp className="w-5 h-5 text-[#07110D] stroke-[2.5]" />
-              </div>
-              {!collapsed && (
-                <div className="truncate">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-extrabold text-base tracking-tight text-white">
-                      ASSETRA
-                    </span>
-                    <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 bg-[#10B981]/20 text-[#10B981] border border-[#10B981]/30 rounded">
-                      v2.0
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-slate-400 font-medium tracking-wide uppercase truncate">
-                    Multi-Asset Analytics
-                  </p>
-                </div>
-              )}
+      <div className="flex flex-col h-full overflow-hidden">
+        {/* Brand Header */}
+        <div className={`h-16 shrink-0 flex items-center border-b border-emerald-950 ${collapsed ? 'justify-center px-2' : 'justify-between px-4'}`}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#10B981] flex items-center justify-center text-[#07110D] font-black shadow-lg shadow-[#10B981]/20 shrink-0">
+              <TrendingUp className="w-5 h-5 text-[#07110D] stroke-[2.5]" />
             </div>
-
-            {mobileMode ? (
-              <button
-                onClick={() => setMobileOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-emerald-950 transition-colors"
-                aria-label="Close navigation menu"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            ) : (
-              !collapsed && (
-                <button
-                  type="button"
-                  data-testid="sidebar-pin-btn"
-                  onClick={(e) => {
-                    setIsPinned(!isPinned);
-                    if (e.detail > 0) {
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  aria-pressed={isPinned}
-                  aria-label={isPinned ? 'Unpin sidebar' : 'Pin sidebar'}
-                  title={isPinned ? 'Unpin sidebar (auto-collapse)' : 'Pin sidebar open'}
-                  className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
-                    isPinned
-                      ? 'bg-[#10B981]/20 text-[#10B981] border-[#10B981]/40'
-                      : 'text-slate-400 hover:text-slate-100 hover:bg-emerald-950/80 border-transparent'
-                  }`}
-                >
-                  {isPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
-                </button>
-              )
+            {!collapsed && (
+              <div className="truncate">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-extrabold text-base tracking-tight text-white">
+                    ASSETRA
+                  </span>
+                  <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 bg-[#10B981]/20 text-[#10B981] border border-[#10B981]/30 rounded">
+                    v2.0
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400 font-medium tracking-wide uppercase truncate">
+                  Multi-Asset Analytics
+                </p>
+              </div>
             )}
           </div>
 
-          {/* Client-Side Router Navigation Links */}
-          <nav className={`p-2.5 space-y-1 ${collapsed ? 'mt-1' : 'mt-2'}`} aria-label="Main navigation">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <div key={item.id} className="relative group">
-                  <NavLink
-                    to={item.path}
-                    onClick={() => mobileMode && setMobileOpen(false)}
-                    aria-label={item.label}
-                    className={({ isActive }) =>
-                      `w-full flex items-center ${collapsed ? 'justify-center px-2 py-2.5' : 'justify-between px-3 py-2'} rounded-xl text-sm font-medium transition-colors relative ${
-                        isActive
-                          ? item.isAI
-                            ? 'bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/45 shadow-sm'
-                            : 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/35 shadow-sm'
-                          : 'text-slate-400 hover:text-slate-100 hover:bg-emerald-950/60 border border-transparent'
-                      }`
-                    }
-                  >
-                    {({ isActive }) => (
-                      <>
-                        {isActive && (
-                          <span
-                            data-testid={`sidebar-active-indicator-${item.id}`}
-                            className={`absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full ${item.isAI ? 'bg-[#7C3AED]' : 'bg-[#10B981]'}`}
-                          />
-                        )}
-                        <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3 min-w-0'}`}>
-                          <Icon
-                            className={`w-[18px] h-[18px] shrink-0 ${
-                              isActive
-                                ? item.isAI
-                                  ? 'text-violet-400'
-                                  : 'text-[#10B981]'
-                                : 'text-slate-400 group-hover:text-slate-200'
-                            }`}
-                          />
-                          {!collapsed && <span className="truncate text-[13px]">{item.label}</span>}
-                        </div>
-                        {!collapsed && item.badge && (
-                          <span className="flex items-center gap-1 text-[10px] font-semibold bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/40 px-1.5 py-0.5 rounded-md font-mono shrink-0">
-                            <Sparkles className="w-2.5 h-2.5 text-violet-400" />
-                            {item.badge}
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </NavLink>
-                </div>
-              );
-            })}
-          </nav>
+          {mobileMode ? (
+            <button
+              onClick={() => setMobileOpen(false)}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-emerald-950 transition-colors"
+              aria-label="Close navigation menu"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          ) : (
+            !collapsed && (
+              <button
+                type="button"
+                data-testid="sidebar-pin-btn"
+                onClick={(e) => {
+                  setIsPinned(!isPinned);
+                  if (e.detail > 0) {
+                    e.currentTarget.blur();
+                  }
+                }}
+                aria-pressed={isPinned}
+                aria-label={isPinned ? 'Unpin sidebar' : 'Pin sidebar'}
+                title={isPinned ? 'Unpin sidebar (auto-collapse)' : 'Pin sidebar open'}
+                className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
+                  isPinned
+                    ? 'bg-[#10B981]/20 text-[#10B981] border-[#10B981]/40'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-emerald-950/80 border-transparent'
+                }`}
+              >
+                {isPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+              </button>
+            )
+          )}
         </div>
 
-        {/* Footer Sandbox Card */}
-        {collapsed ? (
-          <div className="p-3 flex justify-center border-t border-emerald-950">
-            <div
-              className="w-9 h-9 rounded-xl bg-[#07110D] border border-emerald-950 flex items-center justify-center"
-              title="Educational Sandbox Active"
-            >
-              <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-pulse motion-reduce:animate-none" />
+        {/* Grouped Navigation Links */}
+        <nav
+          className="flex-1 min-h-0 overflow-y-auto px-2.5 py-1.5 space-y-1.5"
+          aria-label="Main navigation"
+        >
+          {NAV_SECTIONS.map((section, idx) => (
+            <div key={section.id} data-testid={`sidebar-section-${section.id}`}>
+              <div className="h-4 flex items-center">
+                {collapsed ? (
+                  idx > 0 && (
+                    <div
+                      data-testid={`sidebar-divider-${section.id}`}
+                      role="separator"
+                      className="w-full mx-2 border-t border-emerald-950/90"
+                    />
+                  )
+                ) : (
+                  <div
+                    data-testid={`sidebar-heading-${section.id}`}
+                    className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500 select-none truncate"
+                  >
+                    {section.title}
+                  </div>
+                )}
+              </div>
+              <div className="space-y-0.5">
+                {section.items.map((item) => renderNavItem(item, collapsed, mobileMode))}
+              </div>
             </div>
+          ))}
+        </nav>
+
+        {/* Bottom-Pinned Settings & Sandbox Status (constant height prevents hover shift) */}
+        <div className="shrink-0 border-t border-emerald-950">
+          <div data-testid="sidebar-pinned-settings" className="px-2.5 py-1.5">
+            {renderNavItem(SETTINGS_ITEM, collapsed, mobileMode)}
           </div>
-        ) : (
-          <div className="p-3.5 m-3 rounded-2xl bg-[#07110D]/90 border border-emerald-950 text-xs">
-            <div className="flex items-center justify-between text-slate-400 mb-1.5">
-              <span className="font-semibold text-slate-300">Sandbox Mode</span>
-              <span className="inline-flex items-center gap-1.5 text-[11px] text-[#10B981] font-medium">
-                <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse motion-reduce:animate-none" />
-                Active
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              Educational simulator across 6 asset classes. No real funds or trades.
-            </p>
+
+          <div className="h-12 px-2.5 flex items-center justify-center border-t border-emerald-950/80">
+            {collapsed ? (
+              <div
+                className="w-8 h-8 rounded-xl bg-[#07110D] border border-emerald-950 flex items-center justify-center"
+                title="Sandbox Mode Active — Educational simulator, no real trades"
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-pulse motion-reduce:animate-none" />
+              </div>
+            ) : (
+              <div
+                className="w-full px-3 py-1.5 rounded-xl bg-[#07110D]/90 border border-emerald-950 flex items-center justify-between text-xs"
+                title="Educational simulator across 6 asset classes. No real funds or trades."
+              >
+                <span className="font-semibold text-slate-300 text-[11px]">Sandbox Mode</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-[#10B981] font-medium">
+                  <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse motion-reduce:animate-none" />
+                  Active
+                </span>
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
     );
   };
