@@ -48,105 +48,92 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByRole('button', { name: /Playwright Analyst/i })).toBeVisible();
   });
 
-  test('2. Hover/Pin/Keyboard desktop sidebar slides with interface, active highlight & navigation', async ({ page }) => {
+  test('2. Classic collapsible desktop sidebar: expand, collapse, tooltip, reload persistence, bottom Settings & all routes', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
     await acceptAdvisoryConsent(page);
 
     const desktopSidebar = page.getByTestId('desktop-sidebar');
-    const mainContent = page.locator('main');
     await expect(desktopSidebar).toBeVisible();
 
-    // 1. Default state: icon-only (~64px wide), labels & headings hidden, thin dividers & tooltips shown, active link highlighted
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false');
-    await expect(desktopSidebar).toHaveAttribute('data-pinned', 'false');
-    await expect(desktopSidebar.getByTestId('sidebar-active-indicator-dashboard')).toBeVisible();
+    // 1. Default expanded state at 1280x720: icons + labels, no hover-pin button, no group headings, Settings last at bottom
+    await expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
+    await expect(desktopSidebar.getByTestId('sidebar-pin-btn')).toHaveCount(0);
     await expect(desktopSidebar.getByTestId('sidebar-heading-start')).toHaveCount(0);
-    await expect(desktopSidebar.getByTestId('sidebar-divider-markets')).toBeVisible();
-    await expect(desktopSidebar.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('title', 'Dashboard');
-    const collapsedBox = await desktopSidebar.boundingBox();
-    expect(collapsedBox.width).toBeLessThanOrEqual(72);
+    await expect(desktopSidebar.getByTestId('sidebar-active-indicator-dashboard')).toBeVisible();
+    await expect(desktopSidebar.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
 
-    const mainBoxBefore = await mainContent.boundingBox();
+    const expandedBox = await desktopSidebar.boundingBox();
+    expect(expandedBox.width).toBeGreaterThanOrEqual(240);
+
+    // Settings is last link and pinned at very bottom of 1280x720 desktop sidebar
+    await expect(desktopSidebar.locator('a').last()).toHaveAttribute('aria-label', 'Settings');
+    const pinnedSettingsBox = await desktopSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
+    expect(pinnedSettingsBox.y + pinnedSettingsBox.height).toBeGreaterThanOrEqual(640);
+    expect(pinnedSettingsBox.y + pinnedSettingsBox.height).toBeLessThanOrEqual(720);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04b-sidebar-expanded.png'), fullPage: false });
+
+    // 2. Collapse button shrinks to icon-only (~76px), hover does NOT auto-expand, tooltips work in collapsed mode
+    await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
+    await expect(desktopSidebar).toHaveAttribute('data-collapsed', 'true');
+    await expect(desktopSidebar.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+    await expect(async () => {
+      expect((await desktopSidebar.boundingBox()).width).toBeLessThanOrEqual(84);
+    }).toPass();
+
+    await desktopSidebar.locator('nav a[aria-label="Time ROI"]').hover();
+    await expect(page.locator('[role="tooltip"]', { hasText: 'Time ROI' })).toBeVisible();
+    // Ensure hovering in collapsed mode never auto-expands sidebar
+    expect((await desktopSidebar.boundingBox()).width).toBeLessThanOrEqual(84);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-sidebar-collapsed.png'), fullPage: false });
 
-    // 2. Hover expands sidebar smoothly (~256px), reveals section headings + bottom Settings, AND pushes the main interface right alongside it
-    await desktopSidebar.hover();
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
-    await page.waitForTimeout(260);
-    await expect(desktopSidebar.getByTestId('sidebar-heading-start')).toHaveText('Start');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-markets')).toHaveText('Markets');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-analyse')).toHaveText('Analyse');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-time')).toHaveText('Time');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-intelligence')).toHaveText('Intelligence');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-learn')).toHaveText('Learn');
-    const learnBox = await desktopSidebar.getByTestId('sidebar-section-learn').boundingBox();
-    const pinnedSettingsBox = await desktopSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
-    expect(pinnedSettingsBox.y).toBeGreaterThan(learnBox.y);
-    const expandedHoverBox = await desktopSidebar.boundingBox();
-    expect(expandedHoverBox.width).toBeGreaterThanOrEqual(240);
-
-    const mainBoxDuringHover = await mainContent.boundingBox();
-    expect(mainBoxDuringHover.x).toBeGreaterThan(mainBoxBefore.x);
-    expect(mainBoxDuringHover.width).toBeLessThan(mainBoxBefore.width);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04b-sidebar-hovered.png'), fullPage: false });
-
-    // 3. Leaving collapses back to 64px after ~300ms and restores main interface to normal width
-    await page.mouse.move(750, 350);
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 3000 });
-    await page.waitForTimeout(260);
-    const recollapsedBox = await desktopSidebar.boundingBox();
-    expect(recollapsedBox.width).toBeLessThanOrEqual(72);
-    const mainBoxRestored = await mainContent.boundingBox();
-    expect(Math.abs(mainBoxRestored.width - mainBoxBefore.width)).toBeLessThanOrEqual(2);
-    expect(Math.abs(mainBoxRestored.x - mainBoxBefore.x)).toBeLessThanOrEqual(2);
-
-    // 4. Pin keeps it open, shifts main content, and survives page.reload()
-    await desktopSidebar.hover();
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
-    await desktopSidebar.getByTestId('sidebar-pin-btn').click();
-    await expect(desktopSidebar).toHaveAttribute('data-pinned', 'true');
-
-    await page.mouse.move(750, 350);
-    await page.waitForTimeout(400);
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
-    const mainBoxPinned = await mainContent.boundingBox();
-    expect(mainBoxPinned.width).toBeLessThan(mainBoxBefore.width);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04c-sidebar-pinned.png'), fullPage: false });
-
+    // 3. Collapsed state persists after reload
     await page.reload();
-    await expect(desktopSidebar).toHaveAttribute('data-pinned', 'true');
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    await expect(desktopSidebar).toHaveAttribute('data-collapsed', 'true');
+    await expect(desktopSidebar.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+    expect((await desktopSidebar.boundingBox()).width).toBeLessThanOrEqual(84);
 
-    // Unpin so remaining checks test unpinned keyboard & route behavior
-    await desktopSidebar.getByTestId('sidebar-pin-btn').click();
-    await expect(desktopSidebar).toHaveAttribute('data-pinned', 'false');
-    await page.mouse.move(750, 350);
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 3000 });
+    // 4. Expand button restores full sidebar and persists after reload
+    await desktopSidebar.getByRole('button', { name: 'Expand sidebar' }).click();
+    await expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
+    await expect(desktopSidebar.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+    await page.reload();
+    await expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
+    expect((await desktopSidebar.boundingBox()).width).toBeGreaterThanOrEqual(240);
 
-    // 5. Keyboard focus expands sidebar; Escape collapses it
-    await desktopSidebar.locator('nav a').first().focus();
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
-    await page.keyboard.press('Escape');
-    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false');
+    // 5. On short viewport height (1280x450), only top nav scrolls and Settings stays pinned at bottom
+    await page.setViewportSize({ width: 1280, height: 450 });
+    await expect(async () => {
+      const navScrollMetrics = await desktopSidebar.getByTestId('sidebar-nav-scroll').evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight
+      }));
+      expect(navScrollMetrics.scrollHeight).toBeGreaterThan(navScrollMetrics.clientHeight);
+      const shortPinnedBox = await desktopSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
+      expect(shortPinnedBox.y + shortPinnedBox.height).toBeGreaterThanOrEqual(380);
+      expect(shortPinnedBox.y + shortPinnedBox.height).toBeLessThanOrEqual(450);
+    }).toPass();
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     const sidebarRoutes = [
-      { label: 'Dashboard', url: /\/dashboard$/, heading: 'Executive Financial Dashboard' },
-      { label: 'Personalized Plan', url: /\/plan$/, heading: 'Personalized Educational Plan' },
-      { label: 'Explore Assets', url: /\/assets$/, heading: 'Multi-Asset Information Hub' },
-      { label: 'Portfolio Simulator', url: /\/simulator$/, heading: 'Unified Portfolio Simulator' },
-      { label: 'Risk Analysis', url: /\/risk$/, heading: 'Quantitative Risk Analysis' },
-      { label: 'Scenario Comparison', url: /\/scenarios$/, heading: 'What-If Scenario Comparison' },
-      { label: 'Time ROI', url: /\/time-roi$/, heading: 'Time ROI & Compounding' },
-      { label: 'Productivity', url: /\/productivity$/, heading: 'Productivity Dashboard' },
-      { label: 'ML Insights', url: /\/ml-insights$/, heading: 'Machine Learning Insights' },
-      { label: 'AI Assistant', url: /\/assistant$/, heading: 'AI Financial Assistant & Tutor', shot: '07-ai-assistant.png' },
-      { label: 'Financial Learning', url: /\/learning$/, heading: 'Financial Learning Center' },
-      { label: 'Settings', url: /\/settings$/, heading: 'Platform Settings & Preferences' },
+      { id: 'dashboard', label: 'Dashboard', url: /\/dashboard$/, heading: 'Executive Financial Dashboard' },
+      { id: 'plan', label: 'Personalized Plan', url: /\/plan$/, heading: 'Personalized Educational Plan' },
+      { id: 'assets', label: 'Explore Assets', url: /\/assets$/, heading: 'Multi-Asset Information Hub' },
+      { id: 'simulator', label: 'Portfolio Simulator', url: /\/simulator$/, heading: 'Unified Portfolio Simulator' },
+      { id: 'risk', label: 'Risk Analysis', url: /\/risk$/, heading: 'Quantitative Risk Analysis' },
+      { id: 'scenarios', label: 'Scenario Comparison', url: /\/scenarios$/, heading: 'What-If Scenario Comparison' },
+      { id: 'time-roi', label: 'Time ROI', url: /\/time-roi$/, heading: 'Time ROI & Compounding' },
+      { id: 'productivity', label: 'Productivity', url: /\/productivity$/, heading: 'Productivity Dashboard' },
+      { id: 'ml-insights', label: 'ML Insights', url: /\/ml-insights$/, heading: 'Machine Learning Insights' },
+      { id: 'assistant', label: 'AI Assistant', url: /\/assistant$/, heading: 'AI Financial Assistant & Tutor', shot: '07-ai-assistant.png' },
+      { id: 'learning', label: 'Financial Learning', url: /\/learning$/, heading: 'Financial Learning Center' },
+      { id: 'settings', label: 'Settings', url: /\/settings$/, heading: 'Platform Settings & Preferences' },
     ];
 
     for (const item of sidebarRoutes) {
       await desktopSidebar.getByRole('link', { name: item.label, exact: true }).click();
       await expect(page).toHaveURL(item.url);
       await expect(page.locator('header h1')).toHaveText(item.heading);
+      await expect(desktopSidebar.getByTestId(`sidebar-active-indicator-${item.id}`)).toBeVisible();
       if (item.shot) {
         await page.waitForTimeout(500);
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, item.shot), fullPage: false });
@@ -353,6 +340,15 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
 
     const mobileSidebar = page.getByTestId('mobile-sidebar');
     await expect(mobileSidebar).toBeVisible();
+    await expect(async () => {
+      const box = await mobileSidebar.boundingBox();
+      expect(box).not.toBeNull();
+      expect(Math.round(box.x)).toBe(0);
+    }).toPass({ timeout: 2000 });
+    await expect(mobileSidebar.locator('a').last()).toHaveAttribute('aria-label', 'Settings');
+    const mobileSettingsBox = await mobileSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
+    expect(mobileSettingsBox.y + mobileSettingsBox.height).toBeGreaterThanOrEqual(760);
+    expect(mobileSettingsBox.y + mobileSettingsBox.height).toBeLessThanOrEqual(844);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '11-mobile-drawer.png'), fullPage: false });
 
     await mobileSidebar.getByRole('link', { name: 'Time ROI', exact: true }).click();
@@ -1442,14 +1438,6 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.', { timeout: 30000 });
     await expect(async () => {
       expect(Number(await page.getByTestId('saved-chats-count').innerText())).toBeGreaterThanOrEqual(1);
-    }).toPass();
-
-    // Ensure main navigation sidebar has finished collapsing before measuring chat window baseline width
-    await page.mouse.move(700, 300);
-    await expect(page.getByTestId('desktop-sidebar')).toHaveAttribute('data-expanded', 'false');
-    await expect(async () => {
-      const sb = await page.getByTestId('desktop-sidebar').boundingBox();
-      expect(sb.width).toBeLessThanOrEqual(72);
     }).toPass();
 
     const widthWithHistory = (await chatWindow.boundingBox()).width;

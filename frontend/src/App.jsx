@@ -46,23 +46,9 @@ export default function App() {
     navigate(targetPath);
   };
 
-  const [sidebarPinned, setSidebarPinned] = useState(() => {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
-      return localStorage.getItem('assetra_sidebar_pinned') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [sidebarExpanded, setSidebarExpanded] = useState(() => {
-    try {
-      return localStorage.getItem('assetra_sidebar_pinned') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [isTouchOnly, setIsTouchOnly] = useState(() => {
-    try {
-      return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(hover: none)')?.matches);
+      return localStorage.getItem('assetra_sidebar_collapsed') === 'true';
     } catch {
       return false;
     }
@@ -98,20 +84,11 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('assetra_sidebar_pinned', String(sidebarPinned));
+      localStorage.setItem('assetra_sidebar_collapsed', String(sidebarCollapsed));
     } catch {
       // ignore storage errors
     }
-  }, [sidebarPinned]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
-    const mq = window.matchMedia('(hover: none)');
-    const onChange = () => setIsTouchOnly(Boolean(mq.matches));
-    onChange();
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
-  }, []);
+  }, [sidebarCollapsed]);
 
   const loadInitialData = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -242,22 +219,16 @@ export default function App() {
   return (
     <LiveQuotesProvider enabled={consentAccepted && !loading && !error}>
       <div className="flex min-h-screen w-full bg-[#07110D] font-sans antialiased text-slate-100">
-      {/* Desktop Hover/Pin Sidebar + Mobile (<768px / touch) Slide-Out Drawer */}
+      {/* Desktop Sticky Collapsible Sidebar + Mobile Slide-Out Drawer */}
       <Sidebar
-        isPinned={sidebarPinned}
-        setIsPinned={setSidebarPinned}
-        onExpandedChange={setSidebarExpanded}
-        isTouchOnly={isTouchOnly}
+        isCollapsed={sidebarCollapsed}
+        setIsCollapsed={setSidebarCollapsed}
         mobileOpen={mobileMenuOpen}
         setMobileOpen={setMobileMenuOpen}
       />
 
-      {/* Main Content Area: shifts smoothly in lockstep with sidebar hover/focus/pin */}
-      <div
-        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out motion-reduce:transition-none ${
-          isTouchOnly ? 'pl-0' : sidebarExpanded ? 'md:pl-64' : 'md:pl-16'
-        }`}
-      >
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
         {showBanner && <EducationalBanner />}
 
         <Header
@@ -267,7 +238,6 @@ export default function App() {
           currentUser={currentUser}
           onRefresh={loadInitialData}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          isTouchOnly={isTouchOnly}
           onOpenLogin={() => navigate('/login')}
           onOpenAI={() => {
             setInitialAIPrompt('');
@@ -425,12 +395,12 @@ export default function App() {
                     <SettingsView
                       settings={{
                         defaultCurrency,
-                        sidebarPinned,
+                        sidebarCollapsed,
                         showBanner
                       }}
                       onUpdateSettings={(next) => {
                         setDefaultCurrency(next.defaultCurrency);
-                        setSidebarPinned(next.sidebarPinned);
+                        setSidebarCollapsed(next.sidebarCollapsed);
                         setShowBanner(next.showBanner);
                       }}
                       assets={assets}

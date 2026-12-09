@@ -291,21 +291,21 @@ export default function SettingsView({
             <div className="flex items-start gap-2.5">
               <PanelLeft className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
               <div>
-                <span className="text-xs font-semibold text-slate-200 block">Pin Navigation Sidebar Open</span>
+                <span className="text-xs font-semibold text-slate-200 block">Collapse Navigation Sidebar</span>
                 <span className="text-[11px] text-slate-400">
-                  Keep the left navigation bar pinned expanded on desktop instead of auto-collapsing to icons
+                  Compact the left navigation bar into icon-only mode with hover tooltips on desktop
                 </span>
               </div>
             </div>
             <button
-              onClick={() => onUpdateSettings({ ...settings, sidebarPinned: !settings.sidebarPinned })}
+              onClick={() => onUpdateSettings({ ...settings, sidebarCollapsed: !settings.sidebarCollapsed })}
               className={`px-4 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                settings.sidebarPinned
+                settings.sidebarCollapsed
                   ? 'bg-emerald-500 text-slate-950'
                   : 'bg-slate-800 text-slate-300 border border-slate-700'
               }`}
             >
-              {settings.sidebarPinned ? 'Pinned Open' : 'Auto-Collapse'}
+              {settings.sidebarCollapsed ? 'Collapsed' : 'Expanded'}
             </button>
           </div>
 
