@@ -242,6 +242,17 @@ def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
     return _format_conversation_detail(conv)
 
 
+@router.delete("/conversations")
+def delete_all_conversations(db: Session = Depends(get_db)):
+    """Delete every saved conversation and its messages from SQLite."""
+    convs = db.query(AIConversation).all()
+    count = len(convs)
+    for conv in convs:
+        db.delete(conv)
+    db.commit()
+    return {"status": "deleted_all", "deleted_count": count}
+
+
 @router.delete("/conversations/{conversation_id}")
 def delete_conversation(conversation_id: int, db: Session = Depends(get_db)):
     conv = db.query(AIConversation).filter(AIConversation.id == conversation_id).first()

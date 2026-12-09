@@ -11,11 +11,15 @@ import {
   Trash2,
   MessageSquare,
   WifiOff,
-  Lightbulb
+  Lightbulb,
+  PanelLeftClose,
+  PanelLeftOpen,
+  X
 } from 'lucide-react';
 import { api } from '../services/api';
 
 const MAX_MESSAGE_LENGTH = 1000;
+const HISTORY_VISIBLE_STORAGE_KEY = 'assetra_chat_history_visible';
 
 const QUICK_PROMPTS = [
   'Why is my portfolio considered risky?',
@@ -63,6 +67,23 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   const [activeProvider, setActiveProvider] = useState('offline');
   const [activeModel, setActiveModel] = useState('');
   const [offlineHint, setOfflineHint] = useState('');
+  const [isMobileViewport, setIsMobileViewport] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 767px)')?.matches);
+    } catch {
+      return false;
+    }
+  });
+  const [desktopHistoryOpen, setDesktopHistoryOpen] = useState(() => {
+    try {
+      return localStorage.getItem(HISTORY_VISIBLE_STORAGE_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
 
   const abortRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -90,6 +111,40 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
     }
   }, [activeConvId]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_VISIBLE_STORAGE_KEY, String(desktopHistoryOpen));
+    } catch {
+      // ignore storage errors
+    }
+  }, [desktopHistoryOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = () => {
+      setIsMobileViewport(Boolean(mq.matches));
+      if (!mq.matches) {
+        setMobileHistoryOpen(false);
+      }
+    };
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileHistoryOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMobileHistoryOpen(false);
+        setConfirmClearAll(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileHistoryOpen]);
+
   const loadConversationsList = async () => {
     try {
       const list = await api.getConversations();
@@ -101,7 +156,10 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   };
 
   const openConversation = async (convId, isUserAction = true) => {
-    if (isUserAction) userActedRef.current = true;
+    if (isUserAction) {
+      userActedRef.current = true;
+      setMobileHistoryOpen(false);
+    }
     try {
       setChatError('');
       const detail = await api.getConversation(convId);
@@ -172,6 +230,8 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
 
   const handleNewChat = async () => {
     userActedRef.current = true;
+    setMobileHistoryOpen(false);
+    setConfirmClearAll(false);
     if (streaming && abortRef.current) {
       abortRef.current.abort();
     }
@@ -194,6 +254,26 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
         }
       });
     pendingCreateRef.current = createPromise;
+  };
+
+  const handleClearAllConversations = async () => {
+    if (clearingAll) return;
+    setClearingAll(true);
+    try {
+      if (streaming && abortRef.current) {
+        abortRef.current.abort();
+      }
+      await api.clearAllConversations();
+      setActiveConvId(null);
+      setMessages([WELCOME_MESSAGE]);
+      setConversations([]);
+      setConfirmClearAll(false);
+      setMobileHistoryOpen(false);
+    } catch {
+      setChatError('Could not clear saved chats right now. Please try again.');
+    } finally {
+      setClearingAll(false);
+    }
   };
 
   const handleDeleteConversation = async (id, e) => {
@@ -383,72 +463,218 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
     });
   };
 
-  return (
-    <div className="h-[calc(100vh-10rem)] grid grid-cols-1 lg:grid-cols-12 gap-4">
-      {/* Saved Chat History Panel (3 cols on desktop) */}
-      <aside className="lg:col-span-3 glass-card rounded-2xl border border-[#7C3AED]/25 bg-[#0B1914] p-3 flex flex-col overflow-hidden">
+  const isHistoryVisible = isMobileViewport ? mobileHistoryOpen : desktopHistoryOpen;
+  const historyRegionId = isMobileViewport ? 'assistant-history-drawer' : 'assistant-history-panel';
+
+  const handleToggleHistory = () => {
+    setConfirmClearAll(false);
+    if (isMobileViewport) {
+      setMobileHistoryOpen((prev) => !prev);
+    } else {
+      setDesktopHistoryOpen((prev) => !prev);
+    }
+  };
+
+  const renderHistoryPanelContent = (drawerMode = false) => (
+    <div className="flex flex-col h-full min-h-0">
+      <div className="flex items-center gap-2 shrink-0">
         <button
+          type="button"
           onClick={handleNewChat}
           data-testid="new-chat-btn"
-          className="w-full py-2.5 px-3 rounded-xl bg-[#7C3AED] hover:bg-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md shadow-[#7C3AED]/25 shrink-0"
+          className="flex-1 py-2.5 px-3 rounded-xl bg-[#7C3AED] hover:bg-violet-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-md shadow-[#7C3AED]/25"
         >
           <Plus className="w-4 h-4" />
           <span>New chat</span>
         </button>
 
-        <div className="mt-3 mb-1.5 px-1 flex items-center justify-between text-[10px] font-mono uppercase text-slate-400">
-          <span>Saved Chats (SQLite)</span>
-          <span>{conversations.length}</span>
-        </div>
+        {drawerMode && (
+          <button
+            type="button"
+            data-testid="close-history-drawer-btn"
+            onClick={() => {
+              setMobileHistoryOpen(false);
+              setConfirmClearAll(false);
+            }}
+            aria-label="Close chat history"
+            title="Close chat history"
+            className="p-2.5 rounded-xl bg-[#07110D] hover:bg-emerald-950 text-slate-300 hover:text-white border border-emerald-900/60 transition-colors shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
 
-        <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5" data-testid="saved-chats-list">
-          {conversations.length === 0 ? (
-            <p className="text-[11px] text-slate-500 px-2 py-4 text-center">
-              No saved chats yet. Ask a question to begin.
-            </p>
-          ) : (
-            conversations.map((conv) => {
-              const isActive = activeConvId === conv.id;
-              return (
-                <div
-                  key={conv.id}
-                  onClick={() => openConversation(conv.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => e.key === 'Enter' && openConversation(conv.id)}
-                  className={`group flex items-center justify-between gap-2 p-2.5 rounded-xl text-xs cursor-pointer border transition-all ${
-                    isActive
-                      ? 'bg-[#7C3AED]/20 border-[#7C3AED]/45 text-violet-200'
-                      : 'bg-[#07110D]/70 border-emerald-950 text-slate-300 hover:border-[#7C3AED]/30'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <MessageSquare className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-                    <span className="truncate font-medium">{conv.title}</span>
-                  </div>
-                  <button
-                    onClick={(e) => handleDeleteConversation(conv.id, e)}
-                    aria-label={`Delete chat ${conv.title}`}
-                    className="opacity-60 hover:opacity-100 p-1 text-slate-400 hover:text-rose-400 shrink-0"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
+      <div className="mt-3 mb-1.5 px-1 flex items-center justify-between text-[10px] font-mono uppercase text-slate-400 shrink-0">
+        <span>Saved Chats (SQLite)</span>
+        <span data-testid="saved-chats-count">{conversations.length}</span>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5" data-testid="saved-chats-list">
+        {conversations.length === 0 ? (
+          <p className="text-[11px] text-slate-500 px-2 py-4 text-center">
+            No saved chats yet. Ask a question to begin.
+          </p>
+        ) : (
+          conversations.map((conv) => {
+            const isActive = activeConvId === conv.id;
+            return (
+              <div
+                key={conv.id}
+                onClick={() => openConversation(conv.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && openConversation(conv.id)}
+                className={`group flex items-center justify-between gap-2 p-2.5 rounded-xl text-xs cursor-pointer border transition-all ${
+                  isActive
+                    ? 'bg-[#7C3AED]/20 border-[#7C3AED]/45 text-violet-200'
+                    : 'bg-[#07110D]/70 border-emerald-950 text-slate-300 hover:border-[#7C3AED]/30'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <MessageSquare className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                  <span className="truncate font-medium">{conv.title}</span>
                 </div>
-              );
-            })
-          )}
-        </div>
-      </aside>
+                <button
+                  type="button"
+                  onClick={(e) => handleDeleteConversation(conv.id, e)}
+                  aria-label={`Delete chat ${conv.title}`}
+                  className="opacity-60 hover:opacity-100 p-1 text-slate-400 hover:text-rose-400 shrink-0"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
 
-      {/* Active Conversational Chat Window (9 cols) */}
-      <div className="lg:col-span-9 flex flex-col glass-card rounded-2xl border border-[#7C3AED]/30 overflow-hidden glow-ai">
+      {/* Bottom Clear All Chats with Confirmation */}
+      <div className="pt-2.5 mt-2 border-t border-emerald-950/90 shrink-0">
+        {confirmClearAll ? (
+          <div
+            data-testid="clear-all-confirm-panel"
+            className="p-2.5 rounded-xl bg-rose-950/40 border border-rose-500/40 space-y-2"
+          >
+            <p className="text-[11px] text-rose-200 font-medium">
+              Delete all {conversations.length} saved chats?
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="confirm-clear-chats-btn"
+                disabled={clearingAll}
+                onClick={handleClearAllConversations}
+                className="flex-1 py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-[11px] font-semibold transition-colors"
+              >
+                {clearingAll ? 'Clearing...' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                data-testid="cancel-clear-chats-btn"
+                disabled={clearingAll}
+                onClick={() => setConfirmClearAll(false)}
+                className="py-1.5 px-2.5 rounded-lg bg-[#07110D] hover:bg-emerald-950 text-slate-300 border border-emerald-900/60 text-[11px] font-medium transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            data-testid="clear-all-chats-btn"
+            disabled={conversations.length === 0}
+            onClick={() => setConfirmClearAll(true)}
+            className="w-full py-2 px-3 rounded-xl bg-[#07110D] hover:bg-rose-950/40 disabled:opacity-40 disabled:hover:bg-[#07110D] text-slate-300 hover:text-rose-300 border border-emerald-950 hover:border-rose-500/35 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Clear all chats</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="h-[calc(100vh-10rem)] flex relative overflow-hidden">
+      {/* Desktop Hideable Saved Chat History Panel */}
+      {!isMobileViewport && (
+        <aside
+          id="assistant-history-panel"
+          data-testid="chat-history-panel"
+          data-open={String(desktopHistoryOpen)}
+          aria-hidden={!desktopHistoryOpen}
+          className={`glass-card rounded-2xl bg-[#0B1914] shrink-0 overflow-hidden transition-[width,margin,opacity] duration-200 ease-out motion-reduce:transition-none ${
+            desktopHistoryOpen
+              ? 'w-72 lg:w-80 mr-4 border border-[#7C3AED]/25 opacity-100'
+              : 'w-0 mr-0 border-0 opacity-0 pointer-events-none'
+          }`}
+        >
+          <div className="w-72 lg:w-80 h-full p-3 flex flex-col">
+            {renderHistoryPanelContent(false)}
+          </div>
+        </aside>
+      )}
+
+      {/* Mobile (<768px) Slide-Over Chat History Drawer */}
+      {isMobileViewport && (
+        <div
+          className={`fixed inset-0 z-50 transition-opacity duration-200 motion-reduce:transition-none ${
+            mobileHistoryOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          <div
+            data-testid="chat-history-drawer-overlay"
+            onClick={() => {
+              setMobileHistoryOpen(false);
+              setConfirmClearAll(false);
+            }}
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+          />
+          <aside
+            id="assistant-history-drawer"
+            data-testid="chat-history-drawer"
+            data-open={String(mobileHistoryOpen)}
+            aria-hidden={!mobileHistoryOpen}
+            className={`fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-[#0B1914] border-r border-[#7C3AED]/35 p-3 shadow-2xl transform transition-transform duration-200 ease-out motion-reduce:transition-none ${
+              mobileHistoryOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+          >
+            {renderHistoryPanelContent(true)}
+          </aside>
+        </div>
+      )}
+
+      {/* Active Conversational Chat Window (expands to full width when history is hidden) */}
+      <div
+        data-testid="chat-window-panel"
+        className="flex-1 min-w-0 flex flex-col glass-card rounded-2xl border border-[#7C3AED]/30 overflow-hidden glow-ai transition-all duration-200 motion-reduce:transition-none"
+      >
         {/* Assistant Header */}
         <div className="p-4 border-b border-emerald-950 bg-[#0B1914] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#7C3AED] flex items-center justify-center text-white shadow-md shadow-[#7C3AED]/30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              data-testid="toggle-history-btn"
+              onClick={handleToggleHistory}
+              aria-expanded={isHistoryVisible}
+              aria-controls={historyRegionId}
+              aria-label={isHistoryVisible ? 'Hide chat history' : 'Show chat history'}
+              title={isHistoryVisible ? 'Hide chat history' : 'Show chat history'}
+              className="p-2 rounded-xl bg-[#07110D] hover:bg-[#7C3AED]/20 text-slate-300 hover:text-violet-200 border border-emerald-900/60 hover:border-[#7C3AED]/40 transition-colors shrink-0 focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/60"
+            >
+              {isHistoryVisible ? (
+                <PanelLeftClose className="w-4 h-4" />
+              ) : (
+                <PanelLeftOpen className="w-4 h-4" />
+              )}
+            </button>
+
+            <div className="w-9 h-9 rounded-xl bg-[#7C3AED] flex items-center justify-center text-white shadow-md shadow-[#7C3AED]/30 shrink-0">
               <Bot className="w-5 h-5 text-white" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold text-slate-100">Assetra AI Educational Tutor</h2>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/40">
@@ -474,19 +700,25 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-400 truncate">
                 Grounded in {currentPortfolio?.name || 'active portfolio'} (Vol: {currentPortfolio?.metrics?.annualized_volatility ?? 0}%, Sharpe: {currentPortfolio?.metrics?.sharpe_ratio ?? 0}) &amp; Time ROI
               </p>
             </div>
           </div>
 
-          <button
-            onClick={handleNewChat}
-            className="lg:hidden px-3 py-1.5 rounded-lg bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/40 text-xs font-medium flex items-center gap-1"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New chat</span>
-          </button>
+          {!isHistoryVisible && (
+            <button
+              type="button"
+              data-testid="header-new-chat-btn"
+              onClick={handleNewChat}
+              aria-label="New chat"
+              title="New chat"
+              className="px-3 py-1.5 rounded-xl bg-[#7C3AED]/20 hover:bg-[#7C3AED]/30 text-violet-200 border border-[#7C3AED]/45 text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">New chat</span>
+            </button>
+          )}
         </div>
 
         {/* Messages Area */}

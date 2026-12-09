@@ -212,6 +212,12 @@ export const api = {
     return res.json();
   },
 
+  async clearAllConversations() {
+    const res = await fetch(`${API_BASE}/assistant/conversations`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to clear conversations');
+    return res.json();
+  },
+
   // Time ROI & Productivity Activities
   async getTimeROI() {
     const res = await fetch(`${API_BASE}/time-roi`);

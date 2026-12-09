@@ -404,3 +404,17 @@ def test_08_greetings_what_to_trade_and_status_endpoint(monkeypatch):
     assert "Educational Boundaries" in r_trade.json()["answer"]
     assert "one factor to evaluate is" in r_trade.json()["answer"].lower()
     _req("DELETE", f"/api/assistant/conversations/{r_trade.json()['conversation_id']}")
+
+
+def test_09_clear_all_conversations_sqlite(monkeypatch):
+    """Verify DELETE /api/assistant/conversations removes all saved chats and messages from SQLite."""
+    _patch_openrouter(monkeypatch, key="", model="")
+    _req("POST", "/api/assistant/chat", json={"question": "First chat for clear test"})
+    _req("POST", "/api/assistant/chat", json={"question": "Second chat for clear test"})
+    assert len(_req("GET", "/api/assistant/conversations").json()) >= 2
+
+    r_del = _req("DELETE", "/api/assistant/conversations")
+    assert r_del.status_code == 200
+    assert r_del.json()["status"] == "deleted_all"
+    assert r_del.json()["deleted_count"] >= 2
+    assert _req("GET", "/api/assistant/conversations").json() == []

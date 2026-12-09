@@ -1411,4 +1411,122 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Offline educational fallback active.');
     await expect(page.getByTestId('offline-mode-badge').first()).toBeVisible();
   });
+
+  test('23. AI Assistant hideable chat history: toggle width, reload persistence, hidden New chat, Clear all & mobile drawer', async ({ page }) => {
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+
+    const toggleBtn = page.getByTestId('toggle-history-btn');
+    const historyPanel = page.getByTestId('chat-history-panel');
+    const chatWindow = page.getByTestId('chat-window-panel');
+
+    // 1. Default visible on desktop with aria attributes & tooltip
+    await expect(historyPanel).toHaveAttribute('data-open', 'true');
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggleBtn).toHaveAttribute('aria-controls', 'assistant-history-panel');
+    await expect(toggleBtn).toHaveAttribute('title', 'Hide chat history');
+    await expect(page.getByTestId('header-new-chat-btn')).toHaveCount(0);
+
+    // Ensure at least one saved chat exists in SQLite
+    await page.getByTestId('new-chat-btn').click();
+    const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
+    await chatInput.fill('What is Time ROI?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Time ROI', { timeout: 20000 });
+    await expect(async () => {
+      expect(Number(await page.getByTestId('saved-chats-count').innerText())).toBeGreaterThanOrEqual(1);
+    }).toPass();
+
+    // Ensure main navigation sidebar has finished collapsing before measuring chat window baseline width
+    await page.mouse.move(700, 300);
+    await expect(page.getByTestId('desktop-sidebar')).toHaveAttribute('data-expanded', 'false');
+    await expect(async () => {
+      const sb = await page.getByTestId('desktop-sidebar').boundingBox();
+      expect(sb.width).toBeLessThanOrEqual(72);
+    }).toPass();
+
+    const widthWithHistory = (await chatWindow.boundingBox()).width;
+
+    // 2. Hide panel -> chat area widens to full width & header New chat appears
+    await toggleBtn.click();
+    await expect(historyPanel).toHaveAttribute('data-open', 'false');
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggleBtn).toHaveAttribute('title', 'Show chat history');
+    await expect(page.getByTestId('header-new-chat-btn')).toBeVisible();
+    await expect(async () => {
+      const boxExpanded = await chatWindow.boundingBox();
+      expect(boxExpanded.width).toBeGreaterThan(widthWithHistory + 150);
+    }).toPass();
+
+    // 3. Reload persists hidden preference in localStorage
+    await page.reload();
+    await expect(historyPanel).toHaveAttribute('data-open', 'false');
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('header-new-chat-btn')).toBeVisible();
+
+    // 4. New chat works while history panel is hidden
+    await page.getByTestId('header-new-chat-btn').click();
+    await expect(page.getByTestId('chat-msg-user')).toHaveCount(0);
+    await chatInput.fill('Explain Sharpe ratio briefly');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect(page.getByTestId('chat-msg-user').last()).toHaveText('Explain Sharpe ratio briefly');
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText(
+      'Assetra provides educational and simulated insights, not guaranteed investment advice.',
+      { timeout: 20000 }
+    );
+
+    // 5. Show panel again -> panel opens and chat area narrows back
+    await toggleBtn.click();
+    await expect(historyPanel).toHaveAttribute('data-open', 'true');
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    await expect(async () => {
+      const boxRestored = await chatWindow.boundingBox();
+      expect(Math.abs(boxRestored.width - widthWithHistory)).toBeLessThanOrEqual(8);
+    }).toPass();
+
+    // 6. Clear all chats requires confirmation and clears SQLite
+    await page.getByTestId('clear-all-chats-btn').click();
+    await expect(page.getByTestId('clear-all-confirm-panel')).toBeVisible();
+    await page.getByTestId('cancel-clear-chats-btn').click();
+    await expect(page.getByTestId('clear-all-confirm-panel')).toHaveCount(0);
+
+    await page.getByTestId('clear-all-chats-btn').click();
+    await page.getByTestId('confirm-clear-chats-btn').click();
+    await expect(page.getByTestId('saved-chats-count')).toHaveText('0');
+    await expect(page.getByTestId('saved-chats-list')).toContainText('No saved chats yet');
+
+    await page.reload();
+    await expect(page.getByTestId('saved-chats-count')).toHaveText('0');
+
+    // 7. Mobile (<768px): default hidden, opens drawer with overlay & closes on Escape, close button, and selecting a chat
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileDrawer = page.getByTestId('chat-history-drawer');
+    await expect(mobileDrawer).toHaveAttribute('data-open', 'false');
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggleBtn).toHaveAttribute('aria-controls', 'assistant-history-drawer');
+
+    // Send a quick message on mobile so saved chat list has an item to click
+    await chatInput.fill('hi');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Hello!', { timeout: 20000 });
+
+    // Open drawer -> Escape closes it
+    await toggleBtn.click();
+    await expect(mobileDrawer).toHaveAttribute('data-open', 'true');
+    await page.keyboard.press('Escape');
+    await expect(mobileDrawer).toHaveAttribute('data-open', 'false');
+
+    // Open drawer -> Close button closes it
+    await toggleBtn.click();
+    await expect(mobileDrawer).toHaveAttribute('data-open', 'true');
+    await page.getByTestId('close-history-drawer-btn').click();
+    await expect(mobileDrawer).toHaveAttribute('data-open', 'false');
+
+    // Open drawer -> Selecting a saved chat closes it
+    await toggleBtn.click();
+    await expect(mobileDrawer).toHaveAttribute('data-open', 'true');
+    await page.getByTestId('saved-chats-list').locator('[role="button"]').first().click();
+    await expect(mobileDrawer).toHaveAttribute('data-open', 'false');
+  });
 });
