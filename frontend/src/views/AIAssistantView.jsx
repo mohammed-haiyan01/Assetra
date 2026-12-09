@@ -60,6 +60,8 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   const [copiedId, setCopiedId] = useState(null);
   const [chatError, setChatError] = useState('');
   const [lastMode, setLastMode] = useState('offline');
+  const [activeProvider, setActiveProvider] = useState('offline');
+  const [activeModel, setActiveModel] = useState('');
   const [offlineHint, setOfflineHint] = useState('');
 
   const abortRef = useRef(null);
@@ -108,7 +110,15 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
       if (detail.messages && detail.messages.length > 0) {
         setMessages(detail.messages);
         const lastAi = [...detail.messages].reverse().find((m) => m.role === 'assistant');
-        if (lastAi?.mode) setLastMode(lastAi.mode);
+        if (lastAi?.mode) {
+          setLastMode(lastAi.mode);
+          if (lastAi.mode === 'openrouter') {
+            setActiveProvider(lastAi.provider || 'OpenRouter');
+            if (lastAi.model) setActiveModel(lastAi.model);
+          } else {
+            setActiveProvider('offline');
+          }
+        }
       } else {
         setMessages([WELCOME_MESSAGE]);
       }
@@ -123,7 +133,17 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
     let mounted = true;
     (async () => {
       api.getAssistantStatus().then((st) => {
-        if (mounted && st?.fallback_hint) setOfflineHint(st.fallback_hint);
+        if (!mounted) return;
+        if (st?.fallback_hint) setOfflineHint(st.fallback_hint);
+        if (st?.configured && st?.model) {
+          setActiveProvider(st.provider || 'OpenRouter');
+          setActiveModel(st.model);
+          setLastMode((prev) => (prev === 'offline' ? 'openrouter' : prev));
+        } else {
+          setActiveProvider('offline');
+          setActiveModel('');
+          setLastMode('offline');
+        }
       }).catch(() => {});
       const list = await loadConversationsList();
       if (!mounted || userActedRef.current) return;
@@ -256,13 +276,19 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
         onEvent: (ev) => {
           if (ev.type === 'meta') {
             if (ev.conversation_id) setActiveConvId(ev.conversation_id);
-            if (ev.mode) setLastMode(ev.mode);
+            if (ev.mode) {
+              setLastMode(ev.mode);
+              setActiveProvider(ev.mode === 'openrouter' ? (ev.provider || 'OpenRouter') : 'offline');
+              if (ev.model) setActiveModel(ev.model);
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === aiMsgId
                   ? {
                       ...m,
                       mode: ev.mode || 'offline',
+                      provider: ev.provider || (ev.mode === 'openrouter' ? 'OpenRouter' : 'offline'),
+                      model: ev.model || null,
                       concepts: ev.concepts || [],
                       followups: ev.followups || []
                     }
@@ -277,7 +303,11 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
             );
           } else if (ev.type === 'done') {
             if (ev.conversation_id) setActiveConvId(ev.conversation_id);
-            if (ev.mode) setLastMode(ev.mode);
+            if (ev.mode) {
+              setLastMode(ev.mode);
+              setActiveProvider(ev.mode === 'openrouter' ? (ev.provider || 'OpenRouter') : 'offline');
+              if (ev.model) setActiveModel(ev.model);
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === aiMsgId
@@ -285,6 +315,8 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
                       ...m,
                       content: ev.answer || m.content,
                       mode: ev.mode || m.mode,
+                      provider: ev.provider || m.provider,
+                      model: ev.model || m.model,
                       concepts: ev.concepts || m.concepts,
                       followups: ev.followups || m.followups,
                       isStreaming: false
@@ -422,7 +454,16 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/40">
                   Conversational
                 </span>
-                {lastMode === 'offline' && (
+                {lastMode === 'openrouter' && activeModel ? (
+                  <span
+                    data-testid="provider-model-badge"
+                    title={`Active AI provider: ${activeProvider} (${activeModel})`}
+                    className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/35"
+                  >
+                    <Sparkles className="w-2.5 h-2.5" />
+                    {activeProvider}: {activeModel}
+                  </span>
+                ) : (
                   <span
                     data-testid="offline-mode-badge"
                     title={offlineHint || 'Running in built-in Offline mode'}
@@ -482,8 +523,9 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
                             Offline mode
                           </span>
                         ) : (
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/30">
-                            Gemini AI
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/30">
+                            <Sparkles className="w-2.5 h-2.5" />
+                            {msg.model ? `${msg.provider || 'OpenRouter'}: ${msg.model}` : (msg.provider || 'OpenRouter AI')}
                           </span>
                         )}
 

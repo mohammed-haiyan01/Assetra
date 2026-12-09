@@ -61,17 +61,29 @@ def check_rate_limit(client_key: str = "default") -> bool:
     return True
 
 
-def get_gemini_api_key() -> str:
-    """Read GEMINI_API_KEY dynamically from environment / .env."""
-    env_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if env_key:
-        return env_key
-    # Re-check backend/.env if created after server startup
+OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+
+def _read_env_var(name: str) -> str:
+    """Read an environment variable dynamically, checking backend/.env if needed without logging values."""
+    val = os.getenv(name, "").strip()
+    if val:
+        return val
     env_file = os.path.join(BACKEND_DIR, ".env")
     if os.path.exists(env_file):
         load_dotenv(env_file, override=False)
-        return os.getenv("GEMINI_API_KEY", "").strip()
+        return os.getenv(name, "").strip()
     return ""
+
+
+def get_openrouter_api_key() -> str:
+    """Read OPENROUTER_API_KEY dynamically from environment / backend/.env."""
+    return _read_env_var("OPENROUTER_API_KEY")
+
+
+def get_openrouter_model() -> str:
+    """Read OPENROUTER_MODEL dynamically from environment / backend/.env (never hard-coded)."""
+    return _read_env_var("OPENROUTER_MODEL")
 
 
 def ensure_required_closing(text: str) -> str:
@@ -495,33 +507,52 @@ def generate_intelligent_educational_response(
     }
 
 
-def _build_gemini_payload(
+def _build_openrouter_payload(
     question: str,
     grounding_context: str,
+    model_name: str,
     history: Optional[List[Dict[str, str]]] = None,
+    stream: bool = False,
 ) -> Dict[str, Any]:
-    """Construct Gemini generateContent / streamGenerateContent JSON payload with capped history."""
+    """Construct OpenAI-compatible chat completions payload for OpenRouter with capped history."""
     sys_text = SYSTEM_INSTRUCTION
     if grounding_context:
         sys_text = f"{SYSTEM_INSTRUCTION}\n\n=== VERIFIED ASSETRA DATA CONTEXT ===\n{grounding_context}"
 
-    contents: List[Dict[str, Any]] = []
+    messages: List[Dict[str, str]] = [{"role": "system", "content": sys_text}]
     capped = (history or [])[-MAX_HISTORY_MESSAGES:]
     for msg in capped:
-        role = "model" if msg.get("role") == "assistant" else "user"
+        role = "assistant" if msg.get("role") == "assistant" else "user"
         text = (msg.get("content") or "").strip()
         if text:
-            contents.append({"role": role, "parts": [{"text": text}]})
+            messages.append({"role": role, "content": text})
 
-    contents.append({"role": "user", "parts": [{"text": question}]})
+    messages.append({"role": "user", "content": question})
 
+    payload: Dict[str, Any] = {
+        "model": model_name,
+        "messages": messages,
+        "temperature": 0.3,
+        "max_tokens": 900,
+    }
+    if stream:
+        payload["stream"] = True
+    return payload
+
+
+def _openrouter_headers(api_key: str) -> Dict[str, str]:
     return {
-        "system_instruction": {"parts": [{"text": sys_text}]},
-        "contents": contents,
-        "generationConfig": {
-            "temperature": 0.3,
-            "maxOutputTokens": 900,
-        },
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+
+def _offline_result(base: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        **base,
+        "mode": "offline",
+        "provider": "offline",
+        "model": None,
     }
 
 
@@ -534,45 +565,71 @@ async def answer_financial_query(
     history: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """
-    Generate a conversational response using Gemini API via backend .env key,
+    Generate a conversational response using OpenRouter via backend .env settings,
     or gracefully fall back to the offline rule-based engine without exposing raw errors.
     """
     if is_advisory_or_guarantee_request(question):
-        return _build_refusal_response(question, portfolio_ctx)
+        return _offline_result(_build_refusal_response(question, portfolio_ctx))
 
-    api_key = get_gemini_api_key()
-    if not api_key:
-        logger.info("No GEMINI_API_KEY configured; using Offline mode.")
-        return generate_intelligent_educational_response(
-            question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+    api_key = get_openrouter_api_key()
+    model_name = get_openrouter_model()
+    if not api_key or not model_name:
+        logger.info("OpenRouter not configured (missing key or model); using Offline mode.")
+        return _offline_result(
+            generate_intelligent_educational_response(
+                question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+            )
         )
 
     grounding = build_grounding_context(portfolio_ctx, time_roi_ctx, scenario_ctx, asset_ctx)
-    payload = _build_gemini_payload(question, grounding, history)
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    payload = _build_openrouter_payload(question, grounding, model_name, history, stream=False)
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(url, json=payload)
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            resp = await client.post(
+                OPENROUTER_API_URL,
+                headers=_openrouter_headers(api_key),
+                json=payload,
+            )
             if resp.status_code == 200:
                 data = resp.json()
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
-                return {
-                    "answer": ensure_required_closing(text),
-                    "mode": "gemini",
-                    "educational_concepts": ["Portfolio Analytics", "Risk-Return Tradeoff", "Educational Tutor"],
-                    "suggested_followups": [
-                        "Why is that risky for my current allocation?",
-                        "What factors help evaluate diversification?",
-                        "How does my Time ROI compare this week?",
-                    ],
-                }
-            logger.warning(f"Gemini API unavailable (status {resp.status_code}); falling back to Offline mode.")
+                choices = data.get("choices") or []
+                msg_obj = choices[0].get("message", {}) if choices else {}
+                text = (msg_obj.get("content") or "").strip()
+                if text:
+                    used_model = (data.get("model") or model_name).strip()
+                    return {
+                        "answer": ensure_required_closing(text),
+                        "mode": "openrouter",
+                        "provider": "OpenRouter",
+                        "model": used_model,
+                        "educational_concepts": [
+                            "Portfolio Analytics",
+                            "Risk-Return Tradeoff",
+                            "Educational Tutor",
+                        ],
+                        "suggested_followups": [
+                            "Why is that risky for my current allocation?",
+                            "What factors help evaluate diversification?",
+                            "How does my Time ROI compare this week?",
+                        ],
+                    }
+                logger.warning("OpenRouter returned empty response; falling back to Offline mode.")
+            else:
+                logger.warning(
+                    "OpenRouter API unavailable (status %s); falling back to Offline mode.",
+                    resp.status_code,
+                )
     except Exception as exc:
-        logger.warning(f"Gemini request failed ({type(exc).__name__}); falling back to Offline mode.")
+        logger.warning(
+            "OpenRouter request failed (%s); falling back to Offline mode.",
+            type(exc).__name__,
+        )
 
-    return generate_intelligent_educational_response(
-        question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+    return _offline_result(
+        generate_intelligent_educational_response(
+            question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+        )
     )
 
 
@@ -586,15 +643,17 @@ async def stream_financial_query(
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Async generator yielding streaming word/token events:
-    - {'type': 'meta', 'mode': 'gemini'|'offline', 'concepts': [...], 'followups': [...]}
+    - {'type': 'meta', 'mode': 'openrouter'|'offline', 'provider': ..., 'model': ..., 'concepts': [...], 'followups': [...]}
     - {'type': 'chunk', 'text': '...'}
-    - {'type': 'done', 'mode': ..., 'answer': ..., 'concepts': [...], 'followups': [...]}
+    - {'type': 'done', 'mode': ..., 'provider': ..., 'model': ..., 'answer': ..., 'concepts': [...], 'followups': [...]}
     """
     if is_advisory_or_guarantee_request(question):
-        res = _build_refusal_response(question, portfolio_ctx)
+        res = _offline_result(_build_refusal_response(question, portfolio_ctx))
         yield {
             "type": "meta",
             "mode": res["mode"],
+            "provider": res["provider"],
+            "model": res["model"],
             "concepts": res["educational_concepts"],
             "followups": res["suggested_followups"],
         }
@@ -604,13 +663,16 @@ async def stream_financial_query(
         yield {
             "type": "done",
             "mode": res["mode"],
+            "provider": res["provider"],
+            "model": res["model"],
             "answer": res["answer"],
             "concepts": res["educational_concepts"],
             "followups": res["suggested_followups"],
         }
         return
 
-    api_key = get_gemini_api_key()
+    api_key = get_openrouter_api_key()
+    model_name = get_openrouter_model()
     concepts = ["Portfolio Analytics", "Risk-Return Tradeoff", "Educational Tutor"]
     followups = [
         "Why is that risky for my current allocation?",
@@ -618,35 +680,50 @@ async def stream_financial_query(
         "Summarize my Time ROI metrics.",
     ]
 
-    if api_key:
+    if api_key and model_name:
         grounding = build_grounding_context(portfolio_ctx, time_roi_ctx, scenario_ctx, asset_ctx)
-        payload = _build_gemini_payload(question, grounding, history)
-        stream_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key={api_key}"
+        payload = _build_openrouter_payload(question, grounding, model_name, history, stream=True)
         accumulated = ""
         meta_sent = False
+        used_model = model_name
         try:
             async with httpx.AsyncClient(timeout=25.0) as client:
-                async with client.stream("POST", stream_url, json=payload) as resp:
+                async with client.stream(
+                    "POST",
+                    OPENROUTER_API_URL,
+                    headers=_openrouter_headers(api_key),
+                    json=payload,
+                ) as resp:
                     if resp.status_code == 200:
-                        meta_sent = True
-                        yield {
-                            "type": "meta",
-                            "mode": "gemini",
-                            "concepts": concepts,
-                            "followups": followups,
-                        }
                         async for line in resp.aiter_lines():
-                            if not line or not line.startswith("data:"):
+                            if not line or line.startswith(":") or not line.startswith("data:"):
                                 continue
                             raw_json = line[5:].strip()
                             if not raw_json or raw_json == "[DONE]":
                                 continue
                             try:
                                 event_obj = json.loads(raw_json)
-                                piece = event_obj["candidates"][0]["content"]["parts"][0]["text"]
                             except Exception:
                                 continue
-                            if piece:
+                            if event_obj.get("error"):
+                                logger.warning("OpenRouter SSE returned error event; using Offline fallback.")
+                                break
+                            if event_obj.get("model"):
+                                used_model = str(event_obj["model"]).strip() or used_model
+                            choices = event_obj.get("choices") or []
+                            delta = choices[0].get("delta", {}) if choices else {}
+                            piece = delta.get("content")
+                            if isinstance(piece, str) and piece:
+                                if not meta_sent:
+                                    meta_sent = True
+                                    yield {
+                                        "type": "meta",
+                                        "mode": "openrouter",
+                                        "provider": "OpenRouter",
+                                        "model": used_model,
+                                        "concepts": concepts,
+                                        "followups": followups,
+                                    }
                                 accumulated += piece
                                 for token in re.findall(r"\S+\s*", piece) or [piece]:
                                     yield {"type": "chunk", "text": token}
@@ -658,25 +735,34 @@ async def stream_financial_query(
                                     yield {"type": "chunk", "text": token}
                             yield {
                                 "type": "done",
-                                "mode": "gemini",
+                                "mode": "openrouter",
+                                "provider": "OpenRouter",
+                                "model": used_model,
                                 "answer": final_text,
                                 "concepts": concepts,
                                 "followups": followups,
                             }
                             return
+                        logger.warning("OpenRouter stream produced empty text; using Offline fallback.")
                     else:
                         logger.warning(
-                            f"Gemini stream returned status {resp.status_code}; using Offline fallback."
+                            "OpenRouter stream returned status %s; using Offline fallback.",
+                            resp.status_code,
                         )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning(f"Gemini stream failed ({type(exc).__name__}); using Offline fallback.")
+            logger.warning(
+                "OpenRouter stream failed (%s); using Offline fallback.",
+                type(exc).__name__,
+            )
             if meta_sent and accumulated.strip():
                 final_text = ensure_required_closing(accumulated)
                 yield {
                     "type": "done",
-                    "mode": "gemini",
+                    "mode": "openrouter",
+                    "provider": "OpenRouter",
+                    "model": used_model,
                     "answer": final_text,
                     "concepts": concepts,
                     "followups": followups,
@@ -684,12 +770,16 @@ async def stream_financial_query(
                 return
 
     # Fallback: Offline rule-based streaming word-by-word
-    fallback = generate_intelligent_educational_response(
-        question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+    fallback = _offline_result(
+        generate_intelligent_educational_response(
+            question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
+        )
     )
     yield {
         "type": "meta",
         "mode": "offline",
+        "provider": "offline",
+        "model": None,
         "concepts": fallback["educational_concepts"],
         "followups": fallback["suggested_followups"],
     }
@@ -700,6 +790,8 @@ async def stream_financial_query(
     yield {
         "type": "done",
         "mode": "offline",
+        "provider": "offline",
+        "model": None,
         "answer": fallback["answer"],
         "concepts": fallback["educational_concepts"],
         "followups": fallback["suggested_followups"],

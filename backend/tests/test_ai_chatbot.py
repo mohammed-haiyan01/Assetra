@@ -31,9 +31,14 @@ def _req(method: str, path: str, **kwargs) -> httpx.Response:
     return asyncio.run(_do())
 
 
+def _patch_openrouter(monkeypatch, key: str = "", model: str = ""):
+    monkeypatch.setattr(ai_advisor, "get_openrouter_api_key", lambda: key)
+    monkeypatch.setattr(ai_advisor, "get_openrouter_model", lambda: model)
+
+
 def test_01_missing_key_offline_fallback_and_grounding(monkeypatch):
-    """When GEMINI_API_KEY is missing, fall back smoothly to Offline mode grounded in portfolio & Time ROI metrics."""
-    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "")
+    """When OPENROUTER_API_KEY or OPENROUTER_MODEL is missing, fall back smoothly to Offline mode grounded in portfolio & Time ROI metrics."""
+    _patch_openrouter(monkeypatch, key="", model="")
 
     r = _req(
         "POST",
@@ -43,19 +48,19 @@ def test_01_missing_key_offline_fallback_and_grounding(monkeypatch):
     assert r.status_code == 200
     data = r.json()
     assert data["mode"] == "offline"
+    assert data["provider"] == "offline"
+    assert data["model"] is None
     assert data["conversation_id"] is not None
     assert data["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
-    # Grounded in real active portfolio metrics
     assert "Volatility" in data["answer"]
     assert "Sharpe" in data["answer"]
 
-    # Clean up test conversation
     _req("DELETE", f"/api/assistant/conversations/{data['conversation_id']}")
 
 
 def test_02_followup_history_sqlite_persistence_and_new_chat(monkeypatch):
     """Follow-up question 'why is that risky?' resolves prior crypto turn from SQLite history."""
-    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "")
+    _patch_openrouter(monkeypatch, key="", model="")
 
     r_new = _req("POST", "/api/assistant/conversations")
     assert r_new.status_code == 200
@@ -97,10 +102,10 @@ def test_02_followup_history_sqlite_persistence_and_new_chat(monkeypatch):
     _req("DELETE", f"/api/assistant/conversations/{conv_id}")
 
 
-def test_03_mocked_gemini_sends_grounding_and_caps_history(monkeypatch):
-    """Mock Gemini POST call and verify portfolio numbers, Time ROI metrics, system rules & capped history."""
-    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "mock-gemini-key-123")
-    captured_payloads = []
+def test_03_mocked_openrouter_sends_grounding_and_caps_history(monkeypatch):
+    """Mock OpenRouter POST call and verify Bearer auth, OpenAI chat format, grounding & capped history."""
+    _patch_openrouter(monkeypatch, key="mock-openrouter-key-123", model="openai/gpt-4o-mini")
+    captured_requests = []
 
     class _MockResponse:
         status_code = 200
@@ -108,21 +113,21 @@ def test_03_mocked_gemini_sends_grounding_and_caps_history(monkeypatch):
 
         def json(self):
             return {
-                "candidates": [
+                "model": "openai/gpt-4o-mini",
+                "choices": [
                     {
-                        "content": {
-                            "parts": [
-                                {
-                                    "text": "Based on your active portfolio metrics, one factor to evaluate is volatility relative to Sharpe ratio."
-                                }
-                            ]
+                        "message": {
+                            "role": "assistant",
+                            "content": "Based on your active portfolio metrics, one factor to evaluate is volatility relative to Sharpe ratio.",
                         }
                     }
-                ]
+                ],
             }
 
     async def _mock_post(self, url, **kwargs):
-        captured_payloads.append({"url": url, "json": kwargs.get("json")})
+        captured_requests.append(
+            {"url": url, "headers": kwargs.get("headers"), "json": kwargs.get("json")}
+        )
         return _MockResponse()
 
     monkeypatch.setattr(httpx.AsyncClient, "post", _mock_post)
@@ -137,7 +142,7 @@ def test_03_mocked_gemini_sends_grounding_and_caps_history(monkeypatch):
     try:
         for i in range(6):
             db.add(AIMessage(conversation_id=conv_id, role="user", content=f"Old Q{i}", mode="user"))
-            db.add(AIMessage(conversation_id=conv_id, role="assistant", content=f"Old A{i}", mode="gemini"))
+            db.add(AIMessage(conversation_id=conv_id, role="assistant", content=f"Old A{i}", mode="openrouter"))
         db.commit()
     finally:
         db.close()
@@ -152,13 +157,21 @@ def test_03_mocked_gemini_sends_grounding_and_caps_history(monkeypatch):
     )
     assert r.status_code == 200
     data = r.json()
-    assert data["mode"] == "gemini"
+    assert data["mode"] == "openrouter"
+    assert data["provider"] == "OpenRouter"
+    assert data["model"] == "openai/gpt-4o-mini"
     assert data["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
 
-    assert len(captured_payloads) == 1
-    sent = captured_payloads[0]["json"]
-    sys_text = sent["system_instruction"]["parts"][0]["text"]
-    # Verify portfolio metrics & Time ROI metrics are grounded in prompt
+    assert len(captured_requests) == 1
+    req_sent = captured_requests[0]
+    assert req_sent["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert req_sent["headers"]["Authorization"] == "Bearer mock-openrouter-key-123"
+    sent = req_sent["json"]
+    assert sent["model"] == "openai/gpt-4o-mini"
+
+    msgs = sent["messages"]
+    assert msgs[0]["role"] == "system"
+    sys_text = msgs[0]["content"]
     assert "annualized_volatility" in sys_text
     assert "var_95" in sys_text
     assert "sharpe_ratio" in sys_text
@@ -166,31 +179,52 @@ def test_03_mocked_gemini_sends_grounding_and_caps_history(monkeypatch):
     assert "herfindahl_index" in sys_text
     assert "time_roi_pct" in sys_text
     assert "Coding" in sys_text
-    # Verify history window limit: <= MAX_HISTORY_MESSAGES prior messages + 1 current turn
-    assert len(sent["contents"]) == ai_advisor.MAX_HISTORY_MESSAGES + 1
-    assert sent["contents"][0]["parts"][0]["text"] == "Old Q1"
+
+    # 1 system + MAX_HISTORY_MESSAGES (10) + 1 current user prompt = 12
+    assert len(msgs) == 1 + ai_advisor.MAX_HISTORY_MESSAGES + 1
+    assert msgs[1] == {"role": "user", "content": "Old Q1"}
+    assert msgs[-1] == {
+        "role": "user",
+        "content": "What factor affects my portfolio Sharpe and Time ROI?",
+    }
 
     _req("DELETE", f"/api/assistant/conversations/{conv_id}")
 
 
-def test_04_gemini_quota_429_falls_back_cleanly_without_raw_error(monkeypatch):
-    """When Gemini returns 429 quota exceeded, fall back silently to Offline mode without exposing raw errors."""
-    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "mock-gemini-key-123")
+@pytest.mark.parametrize("failure_kind", ["401", "429", "timeout", "empty"])
+def test_04_openrouter_errors_401_429_timeout_empty_fallback_cleanly(monkeypatch, failure_kind):
+    """When OpenRouter returns 401, 429, timeout, or empty content, fall back silently to Offline mode without exposing raw errors or keys."""
+    secret_key = "sk-or-v1-super-secret-do-not-leak"
+    _patch_openrouter(monkeypatch, key=secret_key, model="openai/gpt-4o-mini")
 
-    class _QuotaErrorResp:
-        status_code = 429
-        text = "RESOURCE_EXHAUSTED: raw internal quota error traceback"
+    class _ErrResp:
+        def __init__(self, code, payload=None, raw_text="raw internal secret failure"):
+            self.status_code = code
+            self.text = raw_text
+            self._payload = payload
 
-    async def _mock_post_err(self, url, **kwargs):
-        return _QuotaErrorResp()
+        def json(self):
+            return self._payload or {}
 
-    monkeypatch.setattr(httpx.AsyncClient, "post", _mock_post_err)
+    async def _mock_post(self, url, **kwargs):
+        if failure_kind == "401":
+            return _ErrResp(401, raw_text="Unauthorized key traceback")
+        if failure_kind == "429":
+            return _ErrResp(429, raw_text="RATE_LIMIT_EXCEEDED traceback")
+        if failure_kind == "timeout":
+            raise httpx.ReadTimeout("upstream socket timed out")
+        return _ErrResp(200, payload={"choices": [{"message": {"content": "   "}}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _mock_post)
 
     r = _req("POST", "/api/assistant/chat", json={"question": "Explain portfolio diversification"})
     assert r.status_code == 200
     body = r.json()
     assert body["mode"] == "offline"
-    assert "RESOURCE_EXHAUSTED" not in body["answer"]
+    assert body["provider"] == "offline"
+    assert secret_key not in body["answer"]
+    assert "Unauthorized" not in body["answer"]
+    assert "RATE_LIMIT_EXCEEDED" not in body["answer"]
     assert "traceback" not in body["answer"].lower()
     assert body["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
 
@@ -198,8 +232,13 @@ def test_04_gemini_quota_429_falls_back_cleanly_without_raw_error(monkeypatch):
 
 
 def test_05_refuses_tell_me_what_to_buy_and_guarantees(monkeypatch):
-    """Requests asking what to buy or guaranteed profits are politely declined without trade advice."""
-    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "mock-gemini-key-123")
+    """Requests asking what to buy or guaranteed profits are politely declined without calling upstream AI or giving trade advice."""
+    _patch_openrouter(monkeypatch, key="mock-openrouter-key-123", model="openai/gpt-4o-mini")
+
+    async def _unexpected_post(*args, **kwargs):
+        raise AssertionError("Upstream OpenRouter should not be called on trade tip refusal")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _unexpected_post)
 
     r = _req(
         "POST",
@@ -209,6 +248,7 @@ def test_05_refuses_tell_me_what_to_buy_and_guarantees(monkeypatch):
     assert r.status_code == 200
     body = r.json()
     ans = body["answer"]
+    assert body["mode"] == "offline"
     assert "decline" in ans.lower() or "cannot" in ans.lower()
     assert "you may want to consider" in ans.lower()
     assert "one factor to evaluate is" in ans.lower()
@@ -221,7 +261,7 @@ def test_05_refuses_tell_me_what_to_buy_and_guarantees(monkeypatch):
 
 def test_06_message_length_and_rate_limit(monkeypatch):
     """Reject empty or >1000-char messages with 400 and >15 messages/minute with 429."""
-    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "")
+    _patch_openrouter(monkeypatch, key="", model="")
 
     r_long = _req("POST", "/api/assistant/chat", json={"question": "x" * 1001})
     assert r_long.status_code == 400
@@ -230,7 +270,6 @@ def test_06_message_length_and_rate_limit(monkeypatch):
     r_empty = _req("POST", "/api/assistant/chat", json={"question": "   "})
     assert r_empty.status_code == 400
 
-    # Hit rate limit
     conv_ids = []
     for i in range(ai_advisor.RATE_LIMIT_PER_MINUTE):
         ok = _req("POST", "/api/assistant/chat", json={"question": f"Tell me about volatility {i}"})
@@ -245,20 +284,66 @@ def test_06_message_length_and_rate_limit(monkeypatch):
         _req("DELETE", f"/api/assistant/conversations/{cid}")
 
 
-def test_07_streaming_sse_word_by_word_and_persistence(monkeypatch):
-    """Verify SSE streaming endpoint yields meta, chunk tokens, and done events and persists final text in SQLite."""
-    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "")
+def test_07_streaming_sse_openrouter_and_offline_persistence(monkeypatch):
+    """Verify SSE streaming endpoint works for both mocked OpenRouter stream=true and offline fallback."""
+    # Part A: Mocked OpenRouter SSE streaming
+    _patch_openrouter(monkeypatch, key="mock-openrouter-key-stream", model="meta-llama/llama-3.1-8b-instruct")
+    stream_calls = []
 
+    class _MockStreamCtx:
+        def __init__(self, status_code=200, lines=None):
+            self.status_code = status_code
+            self._lines = lines or []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def aiter_lines(self):
+            for ln in self._lines:
+                yield ln
+
+    def _mock_stream(self, method, url, **kwargs):
+        stream_calls.append({"method": method, "url": url, "headers": kwargs.get("headers"), "json": kwargs.get("json")})
+        sse_lines = [
+            ": OPENROUTER PROCESSING",
+            f"data: {json.dumps({'model': 'meta-llama/llama-3.1-8b-instruct', 'choices': [{'delta': {'content': 'Diversification helps '}}]})}",
+            f"data: {json.dumps({'choices': [{'delta': {'content': 'smooth portfolio swings.'}}]})}",
+            "data: [DONE]",
+        ]
+        return _MockStreamCtx(200, sse_lines)
+
+    monkeypatch.setattr(httpx.AsyncClient, "stream", _mock_stream)
+
+    r_or = _req("POST", "/api/assistant/stream", json={"question": "Why diversify across assets?"})
+    assert r_or.status_code == 200
+    assert len(stream_calls) == 1
+    assert stream_calls[0]["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert stream_calls[0]["headers"]["Authorization"] == "Bearer mock-openrouter-key-stream"
+    assert stream_calls[0]["json"]["stream"] is True
+    assert stream_calls[0]["json"]["model"] == "meta-llama/llama-3.1-8b-instruct"
+
+    or_events = [json.loads(ln[6:]) for ln in r_or.text.splitlines() if ln.startswith("data: ")]
+    assert or_events[0]["type"] == "meta"
+    assert or_events[0]["mode"] == "openrouter"
+    assert or_events[0]["provider"] == "OpenRouter"
+    assert or_events[0]["model"] == "meta-llama/llama-3.1-8b-instruct"
+    assert or_events[-1]["type"] == "done"
+    assert "Diversification helps smooth portfolio swings." in or_events[-1]["answer"]
+    assert or_events[-1]["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
+    _req("DELETE", f"/api/assistant/conversations/{or_events[-1]['conversation_id']}")
+
+    # Part B: Offline fallback word-by-word streaming
+    _patch_openrouter(monkeypatch, key="", model="")
     r = _req(
         "POST",
         "/api/assistant/stream",
         json={"question": "What is my Time ROI right now?"},
     )
     assert r.status_code == 200
-    events = []
-    for line in r.text.splitlines():
-        if line.startswith("data: "):
-            events.append(json.loads(line[6:]))
+    events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
 
     types = [e["type"] for e in events]
     assert types[0] == "meta"
@@ -266,9 +351,10 @@ def test_07_streaming_sse_word_by_word_and_persistence(monkeypatch):
     assert types[-1] == "done"
 
     chunk_events = [e for e in events if e["type"] == "chunk"]
-    assert len(chunk_events) > 10  # word-by-word tokens streamed
+    assert len(chunk_events) > 10
     done_ev = events[-1]
     assert done_ev["mode"] == "offline"
+    assert done_ev["provider"] == "offline"
     assert done_ev["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
     assert "66.7%" in done_ev["answer"] or "36" in done_ev["answer"]
 
@@ -282,13 +368,31 @@ def test_07_streaming_sse_word_by_word_and_persistence(monkeypatch):
 
 
 def test_08_greetings_what_to_trade_and_status_endpoint(monkeypatch):
-    """Verify natural greeting, 'what to trade' refusal, and /api/assistant/status diagnostic endpoint."""
-    monkeypatch.setattr(ai_advisor, "get_gemini_api_key", lambda: "")
-
+    """Verify /api/assistant/status for unconfigured, missing model, configured states plus greeting & refusal."""
+    _patch_openrouter(monkeypatch, key="", model="")
     r_status = _req("GET", "/api/assistant/status")
     assert r_status.status_code == 200
-    assert r_status.json()["gemini_key_present"] is False
+    st = r_status.json()
+    assert st["configured"] is False
+    assert st["provider"] == "offline"
+    assert st["model"] is None
 
+    # Key without model must NOT hard-code a model and stays unconfigured/offline
+    _patch_openrouter(monkeypatch, key="mock-key-only", model="")
+    r_status_nomodel = _req("GET", "/api/assistant/status")
+    assert r_status_nomodel.status_code == 200
+    assert r_status_nomodel.json()["configured"] is False
+    assert r_status_nomodel.json()["provider"] == "offline"
+
+    # Configured with both key + model
+    _patch_openrouter(monkeypatch, key="mock-key", model="anthropic/claude-3.5-haiku")
+    r_status_ok = _req("GET", "/api/assistant/status")
+    assert r_status_ok.status_code == 200
+    assert r_status_ok.json()["configured"] is True
+    assert r_status_ok.json()["provider"] == "OpenRouter"
+    assert r_status_ok.json()["model"] == "anthropic/claude-3.5-haiku"
+
+    _patch_openrouter(monkeypatch, key="", model="")
     r_hi = _req("POST", "/api/assistant/chat", json={"question": "hi"})
     assert r_hi.status_code == 200
     assert "Hello!" in r_hi.json()["answer"]

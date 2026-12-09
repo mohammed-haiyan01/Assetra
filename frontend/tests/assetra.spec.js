@@ -1339,4 +1339,76 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'plan-after-390x844.png'), fullPage: false });
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '33-plan-mobile-390.png'), fullPage: false });
   });
+
+  test('22. AI Assistant header: shows active OpenRouter provider/model badge and Offline fallback badge', async ({ page }) => {
+    await page.route('**/api/assistant/conversations**', async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 999, title: 'New Conversation', messages: [] }) });
+      } else if (req.url().includes('/conversations/999')) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 999, title: 'Mock Chat', messages: [] }) });
+      } else {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+      }
+    });
+
+    // Part A: Mock configured OpenRouter status & SSE response
+    await page.route('**/api/assistant/status', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          provider: 'OpenRouter',
+          model: 'openai/gpt-4o-mini',
+          configured: true,
+          openrouter_key_present: true,
+          openrouter_model: 'openai/gpt-4o-mini',
+          fallback_hint: 'OpenRouter active (openai/gpt-4o-mini)'
+        })
+      });
+    });
+
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+
+    const providerBadge = page.getByTestId('provider-model-badge');
+    await expect(providerBadge).toBeVisible();
+    await expect(providerBadge).toHaveText(/OpenRouter:\s*openai\/gpt-4o-mini/);
+
+    // Mock one OpenRouter SSE reply, then one fallback offline SSE reply
+    let callCount = 0;
+    await page.route('**/api/assistant/stream', async (route) => {
+      callCount += 1;
+      const body = callCount === 1
+        ? [
+            `data: ${JSON.stringify({ type: 'meta', conversation_id: 999, mode: 'openrouter', provider: 'OpenRouter', model: 'openai/gpt-4o-mini', concepts: ['Sharpe Ratio'], followups: [] })}`,
+            `data: ${JSON.stringify({ type: 'chunk', text: 'One factor to evaluate is risk-adjusted return. ' })}`,
+            `data: ${JSON.stringify({ type: 'done', conversation_id: 999, mode: 'openrouter', provider: 'OpenRouter', model: 'openai/gpt-4o-mini', answer: 'One factor to evaluate is risk-adjusted return.\n\nAssetra provides educational and simulated insights, not guaranteed investment advice.', concepts: ['Sharpe Ratio'], followups: [] })}`
+          ].join('\n\n') + '\n\n'
+        : [
+            `data: ${JSON.stringify({ type: 'meta', conversation_id: 999, mode: 'offline', provider: 'offline', model: null, concepts: ['Diversification'], followups: [] })}`,
+            `data: ${JSON.stringify({ type: 'chunk', text: 'Offline educational fallback active. ' })}`,
+            `data: ${JSON.stringify({ type: 'done', conversation_id: 999, mode: 'offline', provider: 'offline', model: null, answer: 'Offline educational fallback active.\n\nAssetra provides educational and simulated insights, not guaranteed investment advice.', concepts: ['Diversification'], followups: [] })}`
+          ].join('\n\n') + '\n\n';
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body
+      });
+    });
+
+    await page.getByTestId('new-chat-btn').click();
+    const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
+    await chatInput.fill('Explain Sharpe ratio briefly');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('OpenRouter: openai/gpt-4o-mini');
+    await expect(providerBadge).toBeVisible();
+
+    // Next turn falls back to offline -> header switches to Offline mode badge cleanly
+    await chatInput.fill('How does diversification work?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Offline educational fallback active.');
+    await expect(page.getByTestId('offline-mode-badge').first()).toBeVisible();
+  });
 });

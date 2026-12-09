@@ -180,6 +180,8 @@ class AIMessageItem(BaseModel):
     role: str
     content: str
     mode: str = "offline"
+    provider: Optional[str] = None
+    model: Optional[str] = None
     concepts: List[str] = []
     followups: List[str] = []
     created_at: Optional[datetime] = None
@@ -205,6 +207,8 @@ class AIChatResponse(BaseModel):
     conversation_id: Optional[int] = None
     answer: str
     mode: str = "offline"
+    provider: str = "offline"
+    model: Optional[str] = None
     educational_concepts: List[str] = []
     suggested_followups: List[str] = []
     disclaimer: str = "Assetra provides educational and simulated insights, not guaranteed investment advice."

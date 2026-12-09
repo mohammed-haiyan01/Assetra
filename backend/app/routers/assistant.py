@@ -40,12 +40,15 @@ def _safe_json_list(raw: Optional[str]) -> List[str]:
 
 
 def _format_conversation_detail(conv: AIConversation) -> AIConversationDetail:
+    configured_model = ai_advisor.get_openrouter_model() or None
     items = [
         AIMessageItem(
             id=m.id,
             role=m.role,
             content=m.content,
             mode=m.mode or "offline",
+            provider="OpenRouter" if (m.mode == "openrouter") else "offline",
+            model=configured_model if (m.mode == "openrouter") else None,
             concepts=_safe_json_list(m.concepts_json),
             followups=_safe_json_list(m.followups_json),
             created_at=m.created_at,
@@ -181,13 +184,23 @@ def _save_assistant_message(
 
 @router.get("/status")
 def assistant_status():
-    has_key = bool(ai_advisor.get_gemini_api_key())
+    has_key = bool(ai_advisor.get_openrouter_api_key())
+    model_name = ai_advisor.get_openrouter_model()
+    configured = bool(has_key and model_name)
     return {
-        "gemini_key_present": has_key,
+        "provider": "OpenRouter" if configured else "offline",
+        "model": model_name if configured else None,
+        "configured": configured,
+        "openrouter_key_present": has_key,
+        "openrouter_model": model_name,
         "fallback_hint": (
-            "GEMINI_API_KEY detected in backend/.env; if responses show Offline mode, the key's Google Cloud project may lack Gemini Developer API free-tier access or quota."
-            if has_key
-            else "No GEMINI_API_KEY set in backend/.env; running in built-in Offline mode."
+            f"OpenRouter active ({model_name}); if any response falls back to Offline mode, the upstream model was unavailable or rate-limited."
+            if configured
+            else (
+                "OPENROUTER_API_KEY is set, but OPENROUTER_MODEL is empty in backend/.env; running in built-in Offline mode."
+                if has_key and not model_name
+                else "No OPENROUTER_API_KEY and OPENROUTER_MODEL set in backend/.env; running in built-in Offline mode."
+            )
         ),
     }
 
@@ -256,6 +269,8 @@ async def chat_with_assistant(
     )
     answer = result.get("answer", "")
     mode = result.get("mode", "offline")
+    provider = result.get("provider", "OpenRouter" if mode == "openrouter" else "offline")
+    model_name = result.get("model")
     concepts = result.get("educational_concepts", [])
     followups = result.get("suggested_followups", [])
 
@@ -265,6 +280,8 @@ async def chat_with_assistant(
         conversation_id=conv_id,
         answer=answer,
         mode=mode,
+        provider=provider,
+        model=model_name,
         educational_concepts=concepts,
         suggested_followups=followups,
         disclaimer=REQUIRED_CLOSING,
@@ -282,6 +299,8 @@ async def stream_chat_with_assistant(
     async def event_generator():
         accumulated = ""
         mode = "offline"
+        provider = "offline"
+        model_name: Optional[str] = None
         concepts: List[str] = []
         followups: List[str] = []
         saved = False
@@ -298,12 +317,16 @@ async def stream_chat_with_assistant(
                 ev_type = ev.get("type")
                 if ev_type == "meta":
                     mode = ev.get("mode", "offline")
+                    provider = ev.get("provider", "OpenRouter" if mode == "openrouter" else "offline")
+                    model_name = ev.get("model")
                     concepts = ev.get("concepts", [])
                     followups = ev.get("followups", [])
                     out = {
                         "type": "meta",
                         "conversation_id": conv_id,
                         "mode": mode,
+                        "provider": provider,
+                        "model": model_name,
                         "concepts": concepts,
                         "followups": followups,
                     }
@@ -315,6 +338,8 @@ async def stream_chat_with_assistant(
                 elif ev_type == "done":
                     final_answer = ev.get("answer", accumulated)
                     mode = ev.get("mode", mode)
+                    provider = ev.get("provider", provider)
+                    model_name = ev.get("model", model_name)
                     concepts = ev.get("concepts", concepts)
                     followups = ev.get("followups", followups)
                     _save_assistant_message(conv_id, final_answer, mode, concepts, followups)
@@ -323,6 +348,8 @@ async def stream_chat_with_assistant(
                         "type": "done",
                         "conversation_id": conv_id,
                         "mode": mode,
+                        "provider": provider,
+                        "model": model_name,
                         "answer": final_answer,
                         "concepts": concepts,
                         "followups": followups,
