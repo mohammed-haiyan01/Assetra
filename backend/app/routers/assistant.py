@@ -245,25 +245,12 @@ def assistant_status(request: Request):
             "configured": True,
             "openrouter_key_present": has_key,
             "openrouter_model": eff_model,
+            "effective_mode": "openrouter",
+            "fallback_active": False,
+            "error_code": None,
             "fallback_hint": f"Mocked OpenRouter active ({eff_model}) for automated browser verification.",
         }
-    configured = bool(has_key and model_name)
-    return {
-        "provider": "OpenRouter" if configured else "offline",
-        "model": model_name if configured else None,
-        "configured": configured,
-        "openrouter_key_present": has_key,
-        "openrouter_model": model_name,
-        "fallback_hint": (
-            f"OpenRouter active ({model_name}); if any response falls back to Offline mode, the upstream model was unavailable or rate-limited."
-            if configured
-            else (
-                "OPENROUTER_API_KEY is set, but OPENROUTER_MODEL is empty in backend/.env; running in built-in Offline mode."
-                if has_key and not model_name
-                else "No OPENROUTER_API_KEY and OPENROUTER_MODEL set in backend/.env; running in built-in Offline mode."
-            )
-        ),
-    }
+    return ai_advisor.get_runtime_status()
 
 
 @router.get("/conversations", response_model=List[AIConversationSummary])

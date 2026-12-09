@@ -57,14 +57,99 @@ STRICT GROUNDING, INSTRUMENT & FORMAT RULES:
 8. CONVERSATION CONTINUITY: Use prior conversation turns to answer follow-ups (including "yes" / "detailed version" when expanding a previous short answer).
 9. REQUIRED ENDING: End every answer with the exact sentence:
 "Assetra provides educational and simulated insights, not guaranteed investment advice."
+10. NONSENSE OR UNRELATED INPUTS: If the user enters random/meaningless text (e.g. "erfcghb", "asdfgh", "qwerty123") or asks a question completely unrelated to finance, Assetra portfolios, market risk, or Time ROI, do NOT guess an intent or dump portfolio numbers — reply in 1-2 short sentences asking them to rephrase or ask about portfolio risk, volatility, diversification, GOLD_SGB, crypto risk, or Time ROI, then end with the closing sentence.
 """.strip()
 
 _RATE_BUCKETS: Dict[str, deque] = {}
+_OPENROUTER_RUNTIME_STATE: Dict[str, Any] = {
+    "last_outcome": None,  # None | "openrouter" | "fallback"
+    "error_code": None,    # None | "401" | "403" | "429" | "timeout" | "network" | "empty" | "malformed" | "server_error"
+    "reason": "",
+    "updated_at": 0.0,
+}
 
 
 def reset_rate_limiter() -> None:
     """Clear in-memory rate limit buckets (used in automated tests)."""
     _RATE_BUCKETS.clear()
+
+
+def reset_runtime_status() -> None:
+    """Clear cached OpenRouter runtime status (used in automated tests)."""
+    _OPENROUTER_RUNTIME_STATE.update(
+        {
+            "last_outcome": None,
+            "error_code": None,
+            "reason": "",
+            "updated_at": 0.0,
+        }
+    )
+
+
+def _record_openrouter_outcome(
+    success: bool, error_code: Optional[str] = None, reason: str = ""
+) -> None:
+    """Record sanitized live OpenRouter outcome (never storing API keys or raw payloads)."""
+    _OPENROUTER_RUNTIME_STATE["last_outcome"] = "openrouter" if success else "fallback"
+    _OPENROUTER_RUNTIME_STATE["error_code"] = None if success else error_code
+    _OPENROUTER_RUNTIME_STATE["reason"] = "" if success else reason
+    _OPENROUTER_RUNTIME_STATE["updated_at"] = time.monotonic()
+
+
+def get_runtime_status() -> Dict[str, Any]:
+    """Return single authoritative runtime provider status combining config and latest live outcome."""
+    has_key = bool(get_openrouter_api_key())
+    model_name = get_openrouter_model()
+    configured = bool(has_key and model_name)
+    if not configured:
+        reason = (
+            "OPENROUTER_API_KEY is set, but OPENROUTER_MODEL is empty in backend/.env; running in built-in Offline mode."
+            if has_key and not model_name
+            else "No OPENROUTER_API_KEY and OPENROUTER_MODEL set in backend/.env; running in built-in Offline mode."
+        )
+        return {
+            "provider": "offline",
+            "model": None,
+            "configured": False,
+            "openrouter_key_present": has_key,
+            "openrouter_model": model_name,
+            "effective_mode": "offline",
+            "fallback_active": False,
+            "error_code": None,
+            "fallback_hint": reason,
+        }
+
+    fallback_active = _OPENROUTER_RUNTIME_STATE.get("last_outcome") == "fallback"
+    err_code = _OPENROUTER_RUNTIME_STATE.get("error_code")
+    err_reason = _OPENROUTER_RUNTIME_STATE.get("reason") or (
+        f"OpenRouter unavailable ({err_code}); running in built-in Offline mode."
+        if fallback_active
+        else ""
+    )
+    if fallback_active:
+        return {
+            "provider": "offline",
+            "model": model_name,
+            "configured": True,
+            "openrouter_key_present": has_key,
+            "openrouter_model": model_name,
+            "effective_mode": "offline",
+            "fallback_active": True,
+            "error_code": err_code,
+            "fallback_hint": err_reason,
+        }
+
+    return {
+        "provider": "OpenRouter",
+        "model": model_name,
+        "configured": True,
+        "openrouter_key_present": has_key,
+        "openrouter_model": model_name,
+        "effective_mode": "openrouter",
+        "fallback_active": False,
+        "error_code": None,
+        "fallback_hint": f"OpenRouter active ({model_name}); if any response falls back to Offline mode, the upstream model was unavailable or rate-limited.",
+    }
 
 
 def check_rate_limit(client_key: str = "default") -> bool:
@@ -461,7 +546,7 @@ _CRYPTO_TOPIC_RE = re.compile(
     re.IGNORECASE,
 )
 _TIME_ROI_TOPIC_RE = re.compile(
-    r"\b(?:time\s*roi|productivity|productive|hours?|coding|meetings?|activit(?:y|ies)|output\s+per\s+hour)\b",
+    r"\b(?:time\s*roi|productivity|productive\s+hours?|output\s+per\s+hour|(?:tracked|weekly|work)\s+(?:hours?|activit(?:y|ies))|activity\s+metrics|(?:coding|meeting)\s+(?:hours?|output|roi))\b",
     re.IGNORECASE,
 )
 _GOLD_DIV_TOPIC_RE = re.compile(
@@ -478,7 +563,7 @@ _SCENARIO_TOPIC_RE = re.compile(
     re.IGNORECASE,
 )
 _PORTFOLIO_GENERAL_RE = re.compile(
-    r"\b(?:portfolio|holdings?|allocations?|backtest|returns?|pnl|starter\s+portfolio|mutual\s+funds?|etfs?|nav|equit(?:y|ies)|stocks?|forex|simulat\w*|personalized\s+plan|ml\s+insights|k[- ]?means|asset\s+mix)\b",
+    r"\b(?:portfolio|holdings?|allocations?|backtest|(?:portfolio|historical|expected|past|annual|total|asset)\s+returns?|pnl|starter\s+portfolio|mutual\s+funds?|etfs?|nav|equit(?:y|ies)|stocks?|forex|simulat\w*|personalized\s+plan|ml\s+insights|k[- ]?means|asset\s+mix)\b",
     re.IGNORECASE,
 )
 _FOLLOWUP_EXACT_SET = {
@@ -1000,7 +1085,21 @@ def _openrouter_headers(api_key: str) -> Dict[str, str]:
     return {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
+        "HTTP-Referer": "http://127.0.0.1:8000",
+        "X-Title": "Assetra",
     }
+
+
+def _describe_openrouter_http_failure(status_code: int) -> tuple[str, str]:
+    if status_code == 401:
+        return "401", "OpenRouter authentication failed (HTTP 401); Offline mode is active."
+    if status_code == 403:
+        return "403", "OpenRouter access forbidden (HTTP 403); Offline mode is active."
+    if status_code == 429:
+        return "429", "OpenRouter rate limit reached (HTTP 429); Offline mode is active."
+    if status_code == 404:
+        return "404", "Configured OpenRouter model unavailable (HTTP 404); Offline mode is active."
+    return str(status_code), f"OpenRouter service unavailable (HTTP {status_code}); Offline mode is active."
 
 
 def _build_mock_openrouter_text(
@@ -1125,35 +1224,69 @@ async def answer_financial_query(
                 json=payload,
             )
             if resp.status_code == 200:
-                data = resp.json()
-                choices = data.get("choices") or []
-                msg_obj = choices[0].get("message", {}) if choices else {}
-                text = (msg_obj.get("content") or "").strip()
-                if text:
-                    used_model = (data.get("model") or model_name).strip()
-                    return {
-                        "answer": ensure_required_closing(text),
-                        "mode": "openrouter",
-                        "provider": "OpenRouter",
-                        "model": used_model,
-                        "educational_concepts": [
-                            "Portfolio Analytics",
-                            "Risk-Return Tradeoff",
-                            "Educational Tutor",
-                        ],
-                        "suggested_followups": [
-                            "Want the detailed version?",
-                            "Why is that risky for my current allocation?",
-                            "How does my Time ROI compare this week?",
-                        ],
-                    }
-                logger.warning("OpenRouter returned empty response; falling back to Offline mode.")
+                try:
+                    data = resp.json()
+                except Exception:
+                    data = None
+                if not isinstance(data, dict):
+                    _record_openrouter_outcome(
+                        False, "malformed", "OpenRouter returned malformed response; Offline mode is active."
+                    )
+                    logger.warning("OpenRouter returned malformed JSON payload; falling back to Offline mode.")
+                elif data.get("error"):
+                    err_obj = data.get("error") if isinstance(data.get("error"), dict) else {}
+                    err_code = str(err_obj.get("code") or "upstream_error")
+                    _record_openrouter_outcome(
+                        False, err_code, f"OpenRouter returned error ({err_code}); Offline mode is active."
+                    )
+                    logger.warning("OpenRouter JSON payload contained error (%s); falling back to Offline mode.", err_code)
+                else:
+                    choices = data.get("choices")
+                    first = choices[0] if isinstance(choices, list) and choices else None
+                    msg_obj = first.get("message") if isinstance(first, dict) else None
+                    raw_content = msg_obj.get("content") if isinstance(msg_obj, dict) else None
+                    text = raw_content.strip() if isinstance(raw_content, str) else ""
+                    if text:
+                        used_model = str(data.get("model") or model_name).strip() or model_name
+                        _record_openrouter_outcome(True)
+                        return {
+                            "answer": ensure_required_closing(text),
+                            "mode": "openrouter",
+                            "provider": "OpenRouter",
+                            "model": used_model,
+                            "educational_concepts": [
+                                "Portfolio Analytics",
+                                "Risk-Return Tradeoff",
+                                "Educational Tutor",
+                            ],
+                            "suggested_followups": [
+                                "Want the detailed version?",
+                                "Why is that risky for my current allocation?",
+                                "How does my Time ROI compare this week?",
+                            ],
+                        }
+                    _record_openrouter_outcome(
+                        False, "empty", "OpenRouter returned empty text; Offline mode is active."
+                    )
+                    logger.warning("OpenRouter returned empty response; falling back to Offline mode.")
             else:
+                code_str, reason = _describe_openrouter_http_failure(resp.status_code)
+                _record_openrouter_outcome(False, code_str, reason)
                 logger.warning(
                     "OpenRouter API unavailable (status %s); falling back to Offline mode.",
                     resp.status_code,
                 )
+    except httpx.TimeoutException:
+        _record_openrouter_outcome(False, "timeout", "OpenRouter request timed out; Offline mode is active.")
+        logger.warning("OpenRouter request timed out; falling back to Offline mode.")
+    except httpx.RequestError as exc:
+        _record_openrouter_outcome(False, "network", "OpenRouter network connection failed; Offline mode is active.")
+        logger.warning(
+            "OpenRouter network error (%s); falling back to Offline mode.",
+            type(exc).__name__,
+        )
     except Exception as exc:
+        _record_openrouter_outcome(False, "malformed", "OpenRouter response could not be read; Offline mode is active.")
         logger.warning(
             "OpenRouter request failed (%s); falling back to Offline mode.",
             type(exc).__name__,
@@ -1262,6 +1395,7 @@ async def stream_financial_query(
                     json=payload,
                 ) as resp:
                     if resp.status_code == 200:
+                        stream_err_code: Optional[str] = None
                         async for line in resp.aiter_lines():
                             if not line or line.startswith(":") or not line.startswith("data:"):
                                 continue
@@ -1272,14 +1406,19 @@ async def stream_financial_query(
                                 event_obj = json.loads(raw_json)
                             except Exception:
                                 continue
+                            if not isinstance(event_obj, dict):
+                                continue
                             if event_obj.get("error"):
-                                logger.warning("OpenRouter SSE returned error event; using Offline fallback.")
+                                err_obj = event_obj.get("error") if isinstance(event_obj.get("error"), dict) else {}
+                                stream_err_code = str(err_obj.get("code") or "upstream_error")
+                                logger.warning("OpenRouter SSE returned error event (%s); using Offline fallback.", stream_err_code)
                                 break
                             if event_obj.get("model"):
                                 used_model = str(event_obj["model"]).strip() or used_model
-                            choices = event_obj.get("choices") or []
-                            delta = choices[0].get("delta", {}) if choices else {}
-                            piece = delta.get("content")
+                            choices = event_obj.get("choices")
+                            first = choices[0] if isinstance(choices, list) and choices else None
+                            delta = first.get("delta") if isinstance(first, dict) else None
+                            piece = delta.get("content") if isinstance(delta, dict) else None
                             if isinstance(piece, str) and piece:
                                 if not meta_sent:
                                     meta_sent = True
@@ -1294,6 +1433,7 @@ async def stream_financial_query(
                                 accumulated += piece
                                 yield {"type": "chunk", "text": piece}
                         if accumulated.strip():
+                            _record_openrouter_outcome(True)
                             final_text = ensure_required_closing(accumulated)
                             if len(final_text) > len(accumulated.strip()):
                                 extra = final_text[len(accumulated.strip()):]
@@ -1309,20 +1449,41 @@ async def stream_financial_query(
                                 "followups": followups,
                             }
                             return
+                        if stream_err_code:
+                            _record_openrouter_outcome(
+                                False, stream_err_code, f"OpenRouter returned error ({stream_err_code}); Offline mode is active."
+                            )
+                        else:
+                            _record_openrouter_outcome(
+                                False, "empty", "OpenRouter stream produced empty text; Offline mode is active."
+                            )
                         logger.warning("OpenRouter stream produced empty text; using Offline fallback.")
                     else:
+                        code_str, reason = _describe_openrouter_http_failure(resp.status_code)
+                        _record_openrouter_outcome(False, code_str, reason)
                         logger.warning(
                             "OpenRouter stream returned status %s; using Offline fallback.",
                             resp.status_code,
                         )
         except asyncio.CancelledError:
             raise
+        except httpx.TimeoutException:
+            _record_openrouter_outcome(False, "timeout", "OpenRouter stream timed out; Offline mode is active.")
+            logger.warning("OpenRouter stream timed out; using Offline fallback.")
+        except httpx.RequestError as exc:
+            _record_openrouter_outcome(False, "network", "OpenRouter network connection failed; Offline mode is active.")
+            logger.warning(
+                "OpenRouter stream network failure (%s); using Offline fallback.",
+                type(exc).__name__,
+            )
         except Exception as exc:
+            _record_openrouter_outcome(False, "malformed", "OpenRouter stream failed; Offline mode is active.")
             logger.warning(
                 "OpenRouter stream failed (%s); using Offline fallback.",
                 type(exc).__name__,
             )
             if meta_sent and accumulated.strip():
+                _record_openrouter_outcome(True)
                 final_text = ensure_required_closing(accumulated)
                 yield {
                     "type": "done",

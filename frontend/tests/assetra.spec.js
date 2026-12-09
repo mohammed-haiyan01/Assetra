@@ -1385,8 +1385,13 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page).toHaveURL(/\/assistant$/);
 
     const providerBadge = page.getByTestId('provider-model-badge');
+    const footerStatus = page.getByTestId('footer-status-indicator');
     await expect(providerBadge).toBeVisible();
     await expect(providerBadge).toHaveText(/OpenRouter:\s*openai\/gpt-4o-mini/);
+    await expect(footerStatus).toContainText(/OpenRouter:\s*openai\/gpt-4o-mini/);
+    // Welcome bubble right below header must match top/bottom status instead of contradicting with "Offline mode"
+    await expect(page.getByTestId('chat-msg-assistant').first()).toContainText(/OpenRouter:\s*openai\/gpt-4o-mini/);
+    await expect(page.getByTestId('chat-msg-assistant').first()).not.toContainText('Offline mode');
 
     // Mock one OpenRouter SSE reply, then one fallback offline SSE reply
     let callCount = 0;
@@ -1417,11 +1422,12 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('OpenRouter: openai/gpt-4o-mini');
     await expect(providerBadge).toBeVisible();
 
-    // Next turn falls back to offline -> header switches to Offline mode badge cleanly
+    // Next turn falls back to offline -> top header, message bubble & bottom footer all switch to Offline mode
     await chatInput.fill('How does diversification work?');
     await page.getByRole('button', { name: 'Ask', exact: true }).click();
     await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Offline educational fallback active.');
     await expect(page.getByTestId('offline-mode-badge').first()).toBeVisible();
+    await expect(footerStatus).toContainText('Offline mode');
   });
 
   test('23. AI Assistant hideable chat history: toggle width, reload persistence, hidden New chat, Clear all & mobile drawer', async ({ page }) => {
@@ -1616,6 +1622,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     const assistantMsg = page.getByTestId('chat-msg-assistant').last();
     await expect(assistantMsg.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 20000 });
     await expect(page.getByTestId('offline-mode-badge').first()).toBeVisible();
+    await expect(page.getByTestId('footer-status-indicator')).toContainText('Offline mode');
     await expect(assistantMsg).toContainText('Offline mode');
     await expect(assistantMsg).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.');
     const bodyText = await assistantMsg.innerText();
@@ -1631,6 +1638,14 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(timeRoiMsg).toContainText('Time ROI');
     await expect(timeRoiMsg).not.toContainText('Cryptocurrency Risk & Your Portfolio');
 
+    // Verify gold question routes accurately to gold/diversification
+    await chatInput.fill('How does gold help?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    const goldMsg = page.getByTestId('chat-msg-assistant').last();
+    await expect(goldMsg.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 20000 });
+    await expect(goldMsg).toContainText('Gold Benchmark Overview');
+    await expect(goldMsg).not.toContainText('Cryptocurrency Risk & Your Portfolio');
+
     // Verify nonsense text prompts politely for clarification instead of guessing an answer
     await chatInput.fill('erfcghb');
     await page.getByRole('button', { name: 'Ask', exact: true }).click();
@@ -1638,6 +1653,14 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(unclearMsg.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 20000 });
     await expect(unclearMsg).toContainText("I'm not sure what you mean");
     await expect(unclearMsg).not.toContainText('Cryptocurrency Risk & Your Portfolio');
+
+    // Verify unrelated question asks for clarification rather than inventing portfolio data
+    await chatInput.fill('What is the weather in Tokyo?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    const unrelatedMsg = page.getByTestId('chat-msg-assistant').last();
+    await expect(unrelatedMsg.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 20000 });
+    await expect(unrelatedMsg).toContainText("I'm not sure what you mean");
+    await expect(unrelatedMsg).not.toContainText('Cryptocurrency Risk & Your Portfolio');
   });
 
   test('26. AI Assistant live check: verifies real OpenRouter call when LIVE_AI_CHECK=1', async ({ page }) => {

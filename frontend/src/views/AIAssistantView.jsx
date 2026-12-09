@@ -33,8 +33,8 @@ const QUICK_PROMPTS = [
 
 const WELCOME_MESSAGE = {
   id: 'welcome',
+  isWelcome: true,
   role: 'assistant',
-  mode: 'offline',
   content: `### Welcome to ASSETRA AI Financial Assistant
 
 I am your conversational educational financial tutor grounded in your **active portfolio metrics** (weights, volatility, VaR, Sharpe, HHI) and **SQLite Time ROI data**.
@@ -69,6 +69,7 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   const [lastMode, setLastMode] = useState('offline');
   const [activeProvider, setActiveProvider] = useState('offline');
   const [activeModel, setActiveModel] = useState('');
+  const [fallbackActive, setFallbackActive] = useState(false);
   const [offlineHint, setOfflineHint] = useState('');
   const [isMobileViewport, setIsMobileViewport] = useState(() => {
     try {
@@ -182,16 +183,6 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
       setActiveConvId(detail.id);
       if (detail.messages && detail.messages.length > 0) {
         setMessages(detail.messages);
-        const lastAi = [...detail.messages].reverse().find((m) => m.role === 'assistant');
-        if (lastAi?.mode) {
-          setLastMode(lastAi.mode);
-          if (lastAi.mode === 'openrouter') {
-            setActiveProvider(lastAi.provider || 'OpenRouter');
-            if (lastAi.model) setActiveModel(lastAi.model);
-          } else {
-            setActiveProvider('offline');
-          }
-        }
       } else {
         setMessages([WELCOME_MESSAGE]);
       }
@@ -205,19 +196,31 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      api.getAssistantStatus().then((st) => {
+      try {
+        const st = await api.getAssistantStatus();
         if (!mounted) return;
         if (st?.fallback_hint) setOfflineHint(st.fallback_hint);
-        if (st?.configured && st?.model) {
+        const isOpenRouterActive =
+          Boolean(st?.configured && st?.model) &&
+          st?.effective_mode !== 'offline' &&
+          !st?.fallback_active &&
+          st?.provider !== 'offline';
+        if (isOpenRouterActive) {
           setActiveProvider(st.provider || 'OpenRouter');
           setActiveModel(st.model);
-          setLastMode((prev) => (prev === 'offline' ? 'openrouter' : prev));
+          setLastMode('openrouter');
+          setFallbackActive(false);
         } else {
           setActiveProvider('offline');
-          setActiveModel('');
+          setActiveModel(st?.model || '');
           setLastMode('offline');
+          setFallbackActive(Boolean(st?.fallback_active));
         }
-      }).catch(() => {});
+      } catch {
+        if (!mounted) return;
+        setActiveProvider('offline');
+        setLastMode('offline');
+      }
       const list = await loadConversationsList();
       if (!mounted || userActedRef.current) return;
       if (initialPrompt && initialPrompt.trim() !== '') return;
@@ -345,7 +348,9 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
     const placeholderAiMsg = {
       id: aiMsgId,
       role: 'assistant',
-      mode: 'offline',
+      mode: lastMode,
+      provider: activeProvider,
+      model: activeModel || null,
       content: '',
       concepts: [],
       followups: [],
@@ -374,12 +379,19 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
           : null,
         signal: controller.signal,
         onEvent: (ev) => {
+          const isSafetyRefusal = Boolean(ev.concepts?.includes('Educational Boundaries'));
           if (ev.type === 'meta') {
             if (ev.conversation_id) setActiveConvId(ev.conversation_id);
-            if (ev.mode) {
+            if (ev.mode && !isSafetyRefusal) {
               setLastMode(ev.mode);
-              setActiveProvider(ev.mode === 'openrouter' ? (ev.provider || 'OpenRouter') : 'offline');
-              if (ev.model) setActiveModel(ev.model);
+              if (ev.mode === 'openrouter') {
+                setActiveProvider(ev.provider || 'OpenRouter');
+                if (ev.model) setActiveModel(ev.model);
+                setFallbackActive(false);
+              } else {
+                setActiveProvider('offline');
+                setFallbackActive(Boolean(activeModel));
+              }
             }
             setMessages((prev) =>
               prev.map((m) =>
@@ -403,10 +415,16 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
             );
           } else if (ev.type === 'done') {
             if (ev.conversation_id) setActiveConvId(ev.conversation_id);
-            if (ev.mode) {
+            if (ev.mode && !isSafetyRefusal) {
               setLastMode(ev.mode);
-              setActiveProvider(ev.mode === 'openrouter' ? (ev.provider || 'OpenRouter') : 'offline');
-              if (ev.model) setActiveModel(ev.model);
+              if (ev.mode === 'openrouter') {
+                setActiveProvider(ev.provider || 'OpenRouter');
+                if (ev.model) setActiveModel(ev.model);
+                setFallbackActive(false);
+              } else {
+                setActiveProvider('offline');
+                setFallbackActive(Boolean(activeModel));
+              }
             }
             setMessages((prev) =>
               prev.map((m) =>
@@ -826,7 +844,8 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
                     {/* Assistant message toolbar: Mode badge + Copy button */}
                     <div className="flex items-center justify-between gap-2 pb-1 border-b border-emerald-950/70">
                       <div className="flex items-center gap-2">
-                        {msg.mode === 'offline' ? (
+                        {(msg.isWelcome ? lastMode : msg.mode) === 'offline' ||
+                        !(msg.isWelcome ? activeModel : msg.model) ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
                             <WifiOff className="w-2.5 h-2.5" />
                             Offline mode
@@ -834,7 +853,9 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/30">
                             <Sparkles className="w-2.5 h-2.5" />
-                            {msg.model ? `${msg.provider || 'OpenRouter'}: ${msg.model}` : (msg.provider || 'OpenRouter AI')}
+                            {(msg.isWelcome ? activeModel : msg.model)
+                              ? `${(msg.isWelcome ? activeProvider : msg.provider) || 'OpenRouter'}: ${msg.isWelcome ? activeModel : msg.model}`
+                              : ((msg.isWelcome ? activeProvider : msg.provider) || 'OpenRouter AI')}
                           </span>
                         )}
 
@@ -985,9 +1006,16 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
             )}
           </form>
 
-          <div className="mt-2 text-[10px] text-slate-500 flex items-center justify-between">
-            <span>Assetra AI Engine • Grounded in Portfolio &amp; Time ROI Data</span>
-            <span className="font-mono">
+          <div className="mt-2 text-[10px] text-slate-500 flex items-center justify-between gap-2">
+            <span
+              data-testid="footer-status-indicator"
+              className={lastMode === 'openrouter' && activeModel ? 'text-emerald-400/90' : 'text-amber-300/90'}
+            >
+              {lastMode === 'openrouter' && activeModel
+                ? `${activeProvider}: ${activeModel} • Grounded in Portfolio & Time ROI Data`
+                : `Offline mode${fallbackActive ? ' (Fallback active)' : ''} • Grounded in Portfolio & Time ROI Data`}
+            </span>
+            <span className="font-mono shrink-0">
               {inputQuery.length} / {MAX_MESSAGE_LENGTH} chars
             </span>
           </div>

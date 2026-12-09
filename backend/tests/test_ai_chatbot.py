@@ -18,8 +18,10 @@ on_startup()
 @pytest.fixture(autouse=True)
 def _clean_rate_limits():
     ai_advisor.reset_rate_limiter()
+    ai_advisor.reset_runtime_status()
     yield
     ai_advisor.reset_rate_limiter()
+    ai_advisor.reset_runtime_status()
 
 
 def _req(method: str, path: str, **kwargs) -> httpx.Response:
@@ -671,3 +673,71 @@ def test_14_nonsense_random_and_unrelated_questions_return_clarification(monkeyp
         assert ans.endswith(ai_advisor.REQUIRED_CLOSING)
 
     _req("DELETE", f"/api/assistant/conversations/{cid}")
+
+
+@pytest.mark.parametrize("failure_kind", ["403", "404", "500", "json_error", "malformed", "network"])
+def test_15_openrouter_all_failure_modes_and_runtime_status_recovery(monkeypatch, failure_kind):
+    """Handle 403, 404, 500, HTTP-200 error payload, malformed JSON, and network ConnectError gracefully and sync /status."""
+    _patch_openrouter(monkeypatch, key="mock-openrouter-key-123", model="openai/gpt-4o-mini")
+
+    class _MockResp:
+        def __init__(self, status_code=200, json_payload=None, json_exc=None):
+            self.status_code = status_code
+            self._payload = json_payload
+            self._json_exc = json_exc
+
+        def json(self):
+            if self._json_exc:
+                raise self._json_exc
+            return self._payload
+
+    async def _mock_post_fail(self, url, **kwargs):
+        if failure_kind == "403":
+            return _MockResp(403, {"error": {"message": "Forbidden"}})
+        if failure_kind == "404":
+            return _MockResp(404, {"error": {"message": "Model not found"}})
+        if failure_kind == "500":
+            return _MockResp(500, {"error": {"message": "Internal error"}})
+        if failure_kind == "json_error":
+            return _MockResp(200, {"error": {"code": 429, "message": "Upstream limited"}})
+        if failure_kind == "malformed":
+            return _MockResp(200, json_exc=ValueError("bad json"))
+        raise httpx.ConnectError("DNS lookup failed")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _mock_post_fail)
+
+    r_fail = _req("POST", "/api/assistant/chat", json={"question": "Why is my portfolio risky?"})
+    assert r_fail.status_code == 200
+    fail_body = r_fail.json()
+    assert fail_body["mode"] == "offline"
+    assert fail_body["provider"] == "offline"
+    assert "Understanding Your Portfolio Risk" in fail_body["answer"]
+    assert fail_body["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
+    _req("DELETE", f"/api/assistant/conversations/{fail_body['conversation_id']}")
+
+    st_after_fail = _req("GET", "/api/assistant/status").json()
+    assert st_after_fail["effective_mode"] == "offline"
+    assert st_after_fail["provider"] == "offline"
+    assert st_after_fail["fallback_active"] is True
+
+    # Recover cleanly when OpenRouter returns 200
+    async def _mock_post_ok(self, url, **kwargs):
+        return _MockResp(
+            200,
+            {
+                "model": "openai/gpt-4o-mini",
+                "choices": [{"message": {"role": "assistant", "content": "One factor to evaluate is volatility."}}],
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _mock_post_ok)
+    r_ok = _req("POST", "/api/assistant/chat", json={"question": "Explain volatility"})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["mode"] == "openrouter"
+    assert r_ok.json()["provider"] == "OpenRouter"
+    _req("DELETE", f"/api/assistant/conversations/{r_ok.json()['conversation_id']}")
+
+    st_recovered = _req("GET", "/api/assistant/status").json()
+    assert st_recovered["effective_mode"] == "openrouter"
+    assert st_recovered["provider"] == "OpenRouter"
+    assert st_recovered["fallback_active"] is False
