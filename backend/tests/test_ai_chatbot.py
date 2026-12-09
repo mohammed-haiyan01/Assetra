@@ -177,6 +177,9 @@ def test_03_mocked_openrouter_sends_grounding_and_caps_history(monkeypatch):
     assert "sharpe_ratio" in sys_text
     assert "max_drawdown" in sys_text
     assert "herfindahl_index" in sys_text
+    assert "historical_cagr_past_data" in sys_text
+    assert '"expected_cagr"' not in sys_text
+    assert "Gold 24K (benchmark), derived from COMEX gold futures × USD/INR, not an actual Sovereign Gold Bond" in sys_text
     assert "time_roi_pct" in sys_text
     assert "Coding" in sys_text
 
@@ -418,3 +421,73 @@ def test_09_clear_all_conversations_sqlite(monkeypatch):
     assert r_del.json()["status"] == "deleted_all"
     assert r_del.json()["deleted_count"] >= 2
     assert _req("GET", "/api/assistant/conversations").json() == []
+
+
+def test_10_grounding_gold_sgb_historical_cagr_concise_and_dashboard_parity(monkeypatch):
+    """Verify GOLD_SGB real description, no 'Sovereign Gold Bond'/'lock-in'/'expected CAGR', concise bullets + detail opt-in, and exact Dashboard metric parity."""
+    _patch_openrouter(monkeypatch, key="", model="")
+
+    sims_resp = _req("GET", "/api/simulations")
+    assert sims_resp.status_code == 200
+    sims = sims_resp.json()
+    assert len(sims) >= 1
+    active_sim = sims[0]
+    m = active_sim["metrics"]
+
+    gold_asset = _req("GET", "/api/assets/GOLD_SGB")
+    assert gold_asset.status_code == 200
+    assert "Gold 24K (benchmark), derived from COMEX gold futures × USD/INR, not an actual Sovereign Gold Bond" in gold_asset.json()["description"]
+
+    prompts = [
+        "Explain GOLD_SGB and diversification in my portfolio",
+        "What are the risks of investing heavily in cryptocurrency?",
+        "Why is my portfolio considered risky?",
+    ]
+    for prompt in prompts:
+        r = _req(
+            "POST",
+            "/api/assistant/chat",
+            json={"portfolio_id": active_sim["id"], "question": prompt},
+        )
+        assert r.status_code == 200
+        ans = r.json()["answer"]
+        ans_low = ans.lower()
+
+        assert "sovereign gold bond" not in ans_low
+        assert "lock-in" not in ans_low
+        assert "lock in" not in ans_low
+        assert "expected cagr" not in ans_low
+        assert "historical cagr (past data)" in ans_low
+        assert "general background (not from your portfolio)" in ans_low
+        assert "want the detailed version?" in ans_low
+        assert ans.endswith(ai_advisor.REQUIRED_CLOSING)
+
+        # Must quote exact active portfolio metrics matching Dashboard (/api/simulations)
+        assert str(m["annualized_volatility"]) in ans
+        assert str(m["expected_cagr"]) in ans
+        assert str(m["sharpe_ratio"]) in ans
+        # No invented crypto percentage ranges
+        for bad_range in ("50% and 90%", "-70% to -85%", "2%–10%"):
+            assert bad_range not in ans
+
+        _req("DELETE", f"/api/assistant/conversations/{r.json()['conversation_id']}")
+
+    # Sanitizer guard catches even an LLM slip
+    sanitized = ai_advisor.ensure_required_closing(
+        "Your expected CAGR is 10%, and Sovereign Gold Bond carries an 8-year lock-in period."
+    )
+    assert "expected cagr" not in sanitized.lower()
+    assert "sovereign gold bond" not in sanitized.lower()
+    assert "lock-in" not in sanitized.lower()
+    assert "historical CAGR (past data)" in sanitized
+
+    # Follow-up "yes" expands to detailed breakdown/table when requested
+    r_short = _req("POST", "/api/assistant/chat", json={"portfolio_id": active_sim["id"], "question": "Why is my portfolio considered risky?"})
+    cid = r_short.json()["conversation_id"]
+    r_detail = _req("POST", "/api/assistant/chat", json={"conversation_id": cid, "portfolio_id": active_sim["id"], "question": "yes"})
+    assert r_detail.status_code == 200
+    detail_ans = r_detail.json()["answer"]
+    assert "| Symbol | Description | Weight % |" in detail_ans
+    assert "sovereign gold bond" not in detail_ans.lower()
+    assert "expected cagr" not in detail_ans.lower()
+    _req("DELETE", f"/api/assistant/conversations/{cid}")

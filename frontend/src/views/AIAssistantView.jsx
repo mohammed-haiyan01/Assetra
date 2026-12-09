@@ -17,6 +17,8 @@ import {
   X
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useLiveQuotes } from '../context/LiveQuotesContext';
+import { computeLivePortfolioSummary } from '../utils/formatters';
 
 const MAX_MESSAGE_LENGTH = 1000;
 const HISTORY_VISIBLE_STORAGE_KEY = 'assetra_chat_history_visible';
@@ -49,6 +51,7 @@ I am your conversational educational financial tutor grounded in your **active p
 };
 
 export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
+  const { quotes, fxRateUsdInr, registerScreenSymbols } = useLiveQuotes();
   const [conversations, setConversations] = useState([]);
   const [activeConvId, setActiveConvId] = useState(() => {
     try {
@@ -90,6 +93,18 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
   const handledInitialRef = useRef('');
   const userActedRef = useRef(false);
   const pendingCreateRef = useRef(null);
+
+  useEffect(() => {
+    const syms = (currentPortfolio?.allocations || []).map((a) => a.symbol).filter(Boolean);
+    if (syms.length > 0) registerScreenSymbols(syms);
+  }, [currentPortfolio, registerScreenSymbols]);
+
+  const liveSummary = computeLivePortfolioSummary(
+    currentPortfolio?.allocations || [],
+    quotes,
+    currentPortfolio?.currency || 'INR',
+    fxRateUsdInr
+  );
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -351,7 +366,12 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
       await api.streamAI({
         question: text,
         conversationId: targetConvId,
-        portfolio: currentPortfolio,
+        portfolio: currentPortfolio
+          ? {
+              ...currentPortfolio,
+              todays_value: liveSummary.indicativeCurrentValue
+            }
+          : null,
         signal: controller.signal,
         onEvent: (ev) => {
           if (ev.type === 'meta') {
@@ -426,38 +446,95 @@ export default function AIAssistantView({ currentPortfolio, initialPrompt }) {
 
   const renderFormattedText = (content) => {
     if (!content) return null;
+    const isBulletLine = (line) => /^(?:•|-|\*)\s+/.test(line.trim());
+    const stripBullet = (line) => line.trim().replace(/^(?:•|-|\*)\s+/, '');
+    const formatBold = (text) =>
+      text.replace(/\*\*(.*?)\*\*/g, '<strong class="text-slate-100">$1</strong>');
+
     return content.split('\n\n').map((paragraph, idx) => {
-      if (paragraph.startsWith('### ')) {
+      const lines = paragraph.split('\n').map((l) => l.trimEnd()).filter(Boolean);
+      if (lines.length === 0) return null;
+
+      if (lines[0].startsWith('### ')) {
         return (
           <h3 key={idx} className="text-base font-bold text-slate-100 mt-1 mb-1">
-            {paragraph.replace('### ', '')}
+            {lines[0].replace('### ', '')}
           </h3>
         );
       }
-      if (paragraph.startsWith('• ') || paragraph.includes('\n• ')) {
-        const items = paragraph.split('\n').filter((l) => l.startsWith('• '));
+
+      // Markdown table when user explicitly asks for detail
+      if (lines.length >= 2 && lines[0].trim().startsWith('|') && lines[1].includes('---')) {
+        const parseRow = (row) =>
+          row
+            .trim()
+            .replace(/^\|/, '')
+            .replace(/\|$/, '')
+            .split('|')
+            .map((c) => c.trim());
+        const headers = parseRow(lines[0]);
+        const bodyRows = lines.slice(2).filter((r) => r.includes('|')).map(parseRow);
         return (
-          <ul key={idx} className="space-y-1.5 my-1.5">
-            {items.map((it, iIdx) => (
-              <li key={iIdx} className="flex items-start gap-2 text-xs text-slate-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#7C3AED] mt-1.5 shrink-0" />
-                <span
-                  dangerouslySetInnerHTML={{
-                    __html: it.replace('• ', '').replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                  }}
-                />
-              </li>
-            ))}
-          </ul>
+          <div key={idx} className="overflow-x-auto my-2 rounded-xl border border-emerald-950">
+            <table className="w-full text-left text-[11px] text-slate-300">
+              <thead className="bg-[#07110D] text-slate-400 font-mono uppercase">
+                <tr>
+                  {headers.map((h, hIdx) => (
+                    <th key={hIdx} className="px-2.5 py-1.5 border-b border-emerald-950">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {bodyRows.map((row, rIdx) => (
+                  <tr key={rIdx} className="border-b border-emerald-950/60 last:border-b-0">
+                    {row.map((cell, cIdx) => (
+                      <td key={cIdx} className="px-2.5 py-1.5">{cell}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         );
       }
+
+      // Paragraph containing bullets (with optional short heading above, e.g. General background)
+      if (lines.some(isBulletLine)) {
+        const headingLines = [];
+        const bulletLines = [];
+        lines.forEach((l) => {
+          if (bulletLines.length === 0 && !isBulletLine(l)) {
+            headingLines.push(l);
+          } else if (isBulletLine(l)) {
+            bulletLines.push(l);
+          }
+        });
+        return (
+          <div key={idx} className="my-1.5 space-y-1.5">
+            {headingLines.map((hl, hIdx) => (
+              <p
+                key={hIdx}
+                className="text-xs text-violet-200 font-semibold"
+                dangerouslySetInnerHTML={{ __html: formatBold(hl) }}
+              />
+            ))}
+            <ul className="space-y-1.5">
+              {bulletLines.map((it, iIdx) => (
+                <li key={iIdx} className="flex items-start gap-2 text-xs text-slate-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#7C3AED] mt-1.5 shrink-0" />
+                  <span dangerouslySetInnerHTML={{ __html: formatBold(stripBullet(it)) }} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      }
+
       return (
         <p
           key={idx}
           className="text-xs text-slate-300 leading-relaxed"
-          dangerouslySetInnerHTML={{
-            __html: paragraph.replace(/\*\*(.*?)\*\*/g, '<strong class="text-slate-100">$1</strong>')
-          }}
+          dangerouslySetInnerHTML={{ __html: formatBold(paragraph) }}
         />
       );
     });

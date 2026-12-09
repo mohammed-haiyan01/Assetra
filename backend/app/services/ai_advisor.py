@@ -22,22 +22,39 @@ MAX_MESSAGE_LENGTH = 1000
 RATE_LIMIT_PER_MINUTE = 15
 MAX_HISTORY_MESSAGES = 10
 
+OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+GOLD_SGB_CONTEXT_NOTE = (
+    "Gold 24K (benchmark), derived from COMEX gold futures × USD/INR, not an actual Sovereign Gold Bond"
+)
+GOLD_SGB_ANSWER_LABEL = (
+    "Gold 24K (benchmark), derived from COMEX gold futures × USD/INR"
+)
+
 REQUIRED_CLOSING = (
     "Assetra provides educational and simulated insights, not guaranteed investment advice."
 )
 
 SYSTEM_INSTRUCTION = """
 You are ASSETRA AI, a conversational educational financial analysis tutor inside Assetra.
-Your mission is to teach students and retail learners about portfolio theory, multi-asset risk metrics, diversification, and Time ROI productivity.
+Your mission is to help students and retail learners understand their simulated portfolio metrics, risk concepts, and Time ROI data in simple, plain words.
 
-STRICT EDUCATIONAL & SAFETY RULES:
+STRICT GROUNDING, INSTRUMENT & FORMAT RULES:
 1. EDUCATIONAL ONLY: Explain and teach concepts clearly. Never act as a registered financial advisor.
 2. NEVER SAY "BUY" OR "SELL" AS A RECOMMENDATION: Never instruct the user what security to purchase or exit. Instead, use neutral framing such as "you may want to consider" or "one factor to evaluate is".
-3. NEVER PROMISE OR GUARANTEE RETURNS: Market movements are uncertain and past simulated results never guarantee future performance.
+3. NEVER PROMISE OR IMPLY FUTURE RETURNS: Market movements are uncertain. NEVER call CAGR "expected CAGR" — always write "historical CAGR (past data)" and make clear past backtest data never implies future returns.
 4. DECLINE TRADE TIPS & GUARANTEES: If asked for a stock/crypto tip, what to trade, or a guaranteed profit, politely decline, explain why (educational sandbox, uncertainty, individual suitability), and point to metrics they can evaluate.
-5. GROUND IN REAL PROVIDED CONTEXT ONLY: Always reference the exact active portfolio metrics (weights, volatility, VaR, Sharpe ratio, max drawdown, HHI, data_source) and Time ROI activity data provided below. Never invent prices, asset returns, or external statistics.
-6. CONVERSATION CONTINUITY: Use the prior conversation history to answer follow-up questions accurately (such as "why is that risky?" referring to the previous turn).
-7. REQUIRED ENDING: End every financial or analytical answer with the exact sentence:
+5. PORTFOLIO NUMBERS ONLY + EXACT PRECISION + SEPARATE GENERAL BACKGROUND:
+   - Use ONLY the provided portfolio, asset, and Time ROI data for EVERY number, percentage, price, weight, volatility, VaR, Sharpe, drawdown, HHI, or historical CAGR (past data). Never invent statistics, ranges, or external percentages.
+   - ALWAYS copy the exact unrounded strings from "exact_display_strings" verbatim (for example write 12.85% not 12.9%, 8.89% not 8.9%, 0.19 not 0.18). Never round or approximate any number.
+   - Any general educational background (such as typical market mechanics, asset-class behavior, or company/sector concepts) MUST be placed under its own short heading exactly titled: General background (not from your portfolio) — with NO numbers or percentages inside that section unless Assetra provided them below.
+6. REAL ASSET DESCRIPTIONS ONLY (ESPECIALLY GOLD_SGB):
+   - Use ONLY each asset's real "description" provided below. Never add instrument features that are NOT in that description (do NOT mention lock-in, holding timeframe, interest, coupons, or maturity rules).
+   - Database fact for GOLD_SGB: "Gold 24K (benchmark), derived from COMEX gold futures × USD/INR, not an actual Sovereign Gold Bond". In your user-facing answer, describe GOLD_SGB using ONLY this exact phrase: Gold 24K (benchmark), derived from COMEX gold futures × USD/INR — and NEVER write the words "Sovereign Gold Bond", "lock-in", or "coupon".
+7. SHORT & SIMPLE BY DEFAULT:
+   - Unless the user explicitly asks for detail or a table, reply with 3 to 5 short, plain-word bullet points starting with "• ", no Markdown tables, include the brief "General background (not from your portfolio)" section when explaining a concept, and end with the line "Want the detailed version?" right before the closing sentence.
+8. CONVERSATION CONTINUITY: Use prior conversation turns to answer follow-ups (including "yes" / "detailed version" when expanding a previous short answer).
+9. REQUIRED ENDING: End every answer with the exact sentence:
 "Assetra provides educational and simulated insights, not guaranteed investment advice."
 """.strip()
 
@@ -59,9 +76,6 @@ def check_rate_limit(client_key: str = "default") -> bool:
         return False
     bucket.append(now)
     return True
-
-
-OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
 def _read_env_var(name: str) -> str:
@@ -86,9 +100,41 @@ def get_openrouter_model() -> str:
     return _read_env_var("OPENROUTER_MODEL")
 
 
-def ensure_required_closing(text: str) -> str:
-    """Guarantee the required educational disclaimer closes every answer."""
+def sanitize_answer_language(text: str) -> str:
+    """Enforce wording guardrails on any generated response (no 'expected CAGR', 'Sovereign Gold Bond', or 'lock-in')."""
     cleaned = (text or "").strip()
+    if not cleaned:
+        return cleaned
+    cleaned = re.sub(
+        r"\bexpected\s+cagr\b",
+        "historical CAGR (past data)",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bnot\s+an?\s+(?:actual\s+)?sovereign\s+gold\s+bonds?\b",
+        "a derived bullion benchmark",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bsovereign\s+gold\s+bonds?\b",
+        GOLD_SGB_ANSWER_LABEL,
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\block[- ]?in(?:s|\s+periods?)?\b",
+        "holding restrictions",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return cleaned
+
+
+def ensure_required_closing(text: str) -> str:
+    """Sanitize answer language and guarantee the required educational disclaimer closes every answer."""
+    cleaned = sanitize_answer_language(text)
     if REQUIRED_CLOSING.lower() not in cleaned.lower():
         if cleaned:
             return f"{cleaned}\n\n{REQUIRED_CLOSING}"
@@ -116,28 +162,77 @@ def is_advisory_or_guarantee_request(question: str) -> bool:
     return any(re.search(pat, q) for pat in patterns)
 
 
+def _wants_detailed_answer(question: str, history: Optional[List[Dict[str, str]]] = None) -> bool:
+    q = (question or "").lower().strip()
+    if any(
+        kw in q
+        for kw in (
+            "detail",
+            "detailed",
+            "table",
+            "breakdown",
+            "full version",
+            "in-depth",
+            "in depth",
+            "elaborate",
+        )
+    ):
+        return True
+    if history and q in {"yes", "yes please", "sure", "ok", "okay", "show me", "please"}:
+        last_assistant = next(
+            (m.get("content", "") for m in reversed(history) if m.get("role") == "assistant"),
+            "",
+        )
+        if "want the detailed version?" in last_assistant.lower():
+            return True
+    return False
+
+
+def _asset_label(symbol: str, alloc: Optional[Dict[str, Any]] = None) -> str:
+    sym = (symbol or "").upper()
+    if sym == "GOLD_SGB":
+        return GOLD_SGB_ANSWER_LABEL
+    if alloc and alloc.get("name"):
+        return str(alloc["name"])
+    return sym
+
+
 def build_grounding_context(
     portfolio_ctx: Optional[Dict[str, Any]] = None,
     time_roi_ctx: Optional[Dict[str, Any]] = None,
     scenario_ctx: Optional[Dict[str, Any]] = None,
     asset_ctx: Optional[str] = None,
+    asset_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
+    question: Optional[str] = None,
 ) -> str:
-    """Assemble compact, structured portfolio and Time ROI facts for model grounding."""
+    """Assemble compact, structured portfolio, real asset descriptions, and Time ROI facts for model grounding."""
     sections: List[str] = []
 
     if portfolio_ctx:
         m = portfolio_ctx.get("metrics") or {}
         allocs = portfolio_ctx.get("allocations") or []
-        holdings_summary = [
-            {
-                "symbol": a.get("symbol"),
-                "category": a.get("category"),
-                "weight_pct": a.get("weight_pct"),
-                "data_source": a.get("data_source", "synthetic"),
-            }
-            for a in allocs
-        ]
+        holdings_summary = []
+        for a in allocs:
+            sym = a.get("symbol")
+            cat_info = (asset_catalog or {}).get(sym, {})
+            real_desc = a.get("description") or cat_info.get("description") or ""
+            if sym == "GOLD_SGB" and GOLD_SGB_CONTEXT_NOTE.lower() not in real_desc.lower():
+                real_desc = GOLD_SGB_CONTEXT_NOTE
+            holdings_summary.append(
+                {
+                    "symbol": sym,
+                    "name": a.get("name") or cat_info.get("name") or sym,
+                    "category": a.get("category") or cat_info.get("category"),
+                    "weight_pct": a.get("weight_pct"),
+                    "native_price": a.get("native_price") or cat_info.get("current_price"),
+                    "currency": a.get("native_currency") or cat_info.get("currency"),
+                    "market_calendar": a.get("market_calendar") or cat_info.get("market_calendar"),
+                    "data_source": a.get("data_source", "synthetic"),
+                    "description": real_desc,
+                }
+            )
         portfolio_facts = {
+            "id": portfolio_ctx.get("id"),
             "name": portfolio_ctx.get("name"),
             "currency": portfolio_ctx.get("currency", "INR"),
             "initial_amount": portfolio_ctx.get("initial_amount"),
@@ -149,16 +244,71 @@ def build_grounding_context(
                 "sharpe_ratio": m.get("sharpe_ratio"),
                 "max_drawdown": m.get("max_drawdown"),
                 "herfindahl_index": m.get("herfindahl_index"),
-                "expected_cagr": m.get("expected_cagr"),
+                "historical_cagr_past_data": m.get("expected_cagr"),
                 "total_value": m.get("total_value"),
                 "total_pnl_pct": m.get("total_pnl_pct"),
+                "todays_indicative_value": portfolio_ctx.get("todays_value"),
                 "diversification_score": m.get("diversification_score"),
                 "risk_category": m.get("risk_category"),
+            },
+            "exact_display_strings": {
+                "portfolio_name": portfolio_ctx.get("name"),
+                "total_value": (
+                    f"{'$' if str(portfolio_ctx.get('currency', 'INR')).upper() == 'USD' else '₹'}{m.get('total_value'):,.2f}"
+                    if isinstance(m.get("total_value"), (int, float))
+                    else None
+                ),
+                "historical_cagr_past_data": f"{m.get('expected_cagr')}%" if m.get("expected_cagr") is not None else None,
+                "annualized_volatility": f"{m.get('annualized_volatility')}%" if m.get("annualized_volatility") is not None else None,
+                "sharpe_ratio": str(m.get("sharpe_ratio")) if m.get("sharpe_ratio") is not None else None,
+                "max_drawdown": f"{m.get('max_drawdown')}%" if m.get("max_drawdown") is not None else None,
+                "var_95": f"{m.get('var_95')}%" if m.get("var_95") is not None else None,
+                "herfindahl_index": str(m.get("herfindahl_index")) if m.get("herfindahl_index") is not None else None,
+                "diversification_score": f"{m.get('diversification_score')}/100" if m.get("diversification_score") is not None else None,
             },
             "weights_and_holdings": holdings_summary,
         }
         sections.append(
-            f"[Active Portfolio Data (Computed in Python/NumPy)]:\n{json.dumps(portfolio_facts, indent=2)}"
+            f"[Active Portfolio Data (Matches Dashboard SQLite Calculations)]:\n{json.dumps(portfolio_facts, indent=2)}"
+        )
+
+    # Also include real asset descriptions for explicitly referenced symbols or GOLD_SGB
+    referenced_assets: List[Dict[str, Any]] = []
+    if asset_catalog:
+        q_upper = (question or "").upper()
+        for sym, info in asset_catalog.items():
+            matches_ctx = asset_ctx and sym == asset_ctx.upper()
+            matches_q = sym in q_upper or (sym == "GOLD_SGB" and "GOLD" in q_upper)
+            if matches_ctx or matches_q:
+                desc = info.get("description") or ""
+                if sym == "GOLD_SGB" and GOLD_SGB_CONTEXT_NOTE.lower() not in desc.lower():
+                    desc = GOLD_SGB_CONTEXT_NOTE
+                referenced_assets.append(
+                    {
+                        "symbol": sym,
+                        "name": info.get("name"),
+                        "category": info.get("category"),
+                        "current_price": info.get("current_price"),
+                        "currency": info.get("currency"),
+                        "market_calendar": info.get("market_calendar"),
+                        "description": desc,
+                    }
+                )
+    elif (asset_ctx and asset_ctx.upper() == "GOLD_SGB") or (
+        question and ("GOLD_SGB" in question.upper() or "GOLD" in question.upper())
+    ):
+        referenced_assets.append(
+            {
+                "symbol": "GOLD_SGB",
+                "name": "Gold 24K (benchmark)",
+                "category": "Gold",
+                "description": GOLD_SGB_CONTEXT_NOTE,
+            }
+        )
+
+    if referenced_assets:
+        sections.append(
+            f"[Real Asset Descriptions (Use Only Stated Facts, Do Not Invent Features)]:\n{json.dumps(referenced_assets, indent=2)}"
         )
 
     if time_roi_ctx:
@@ -190,45 +340,96 @@ def build_grounding_context(
     if scenario_ctx:
         sections.append(f"[Scenario Comparison Context]:\n{json.dumps(scenario_ctx, indent=2)}")
 
-    if asset_ctx:
+    if asset_ctx and not referenced_assets:
         sections.append(f"[Selected Asset Symbol]: {asset_ctx}")
 
     return "\n\n".join(sections)
 
 
-def _format_portfolio_snapshot(portfolio_ctx: Optional[Dict[str, Any]]) -> str:
+def _format_holdings_brief(portfolio_ctx: Optional[Dict[str, Any]]) -> str:
     if not portfolio_ctx:
         return ""
-    m = portfolio_ctx.get("metrics") or {}
     allocs = portfolio_ctx.get("allocations") or []
-    src = "Demo/Synthetic mix" if portfolio_ctx.get("has_synthetic_data") else "Real market data"
-    weights_str = ", ".join(
-        f"{a.get('symbol')} ({a.get('weight_pct')}%, {a.get('data_source', 'synthetic')})"
-        for a in allocs[:8]
-    )
-    parts = [f"**Active Portfolio ({portfolio_ctx.get('name', 'Active Portfolio')}, source: {src})**:"]
-    if weights_str:
-        parts.append(f"• **Holdings & Weights**: {weights_str}")
-    parts.append(
-        f"• **Volatility**: {m.get('annualized_volatility', 'N/A')}% | **VaR (95%)**: {m.get('var_95', 'N/A')}% | "
-        f"**Sharpe**: {m.get('sharpe_ratio', 'N/A')} | **Max Drawdown**: {m.get('max_drawdown', 'N/A')}% | "
-        f"**HHI**: {m.get('herfindahl_index', 'N/A')}"
-    )
-    return "\n".join(parts)
+    parts = []
+    for a in allocs[:8]:
+        sym = a.get("symbol", "")
+        wt = a.get("weight_pct")
+        if sym == "GOLD_SGB":
+            parts.append(f"GOLD_SGB — {GOLD_SGB_ANSWER_LABEL} ({wt}%)")
+        else:
+            parts.append(f"{sym} ({wt}%)")
+    return ", ".join(parts)
 
 
-def _format_time_roi_snapshot(time_roi_ctx: Optional[Dict[str, Any]]) -> str:
+def _format_portfolio_bullets(
+    portfolio_ctx: Optional[Dict[str, Any]], detailed: bool = False
+) -> List[str]:
+    if not portfolio_ctx:
+        return []
+    m = portfolio_ctx.get("metrics") or {}
+    name = portfolio_ctx.get("name") or "Active Portfolio"
+    ccy = "$" if str(portfolio_ctx.get("currency", "INR")).upper() == "USD" else "₹"
+    total_val = m.get("total_value")
+    cagr = m.get("expected_cagr")
+    vol = m.get("annualized_volatility")
+    sharpe = m.get("sharpe_ratio")
+    var_95 = m.get("var_95")
+    mdd = m.get("max_drawdown")
+    hhi = m.get("herfindahl_index")
+    div_score = m.get("diversification_score")
+    todays_val = portfolio_ctx.get("todays_value")
+    holdings = _format_holdings_brief(portfolio_ctx)
+
+    bullets: List[str] = []
+    val_part = f"{ccy}{total_val:,.2f}" if isinstance(total_val, (int, float)) else "N/A"
+    bullets.append(
+        f"• **{name}**: Backtest value {val_part}, historical CAGR (past data): {cagr}%, Volatility: {vol}%, Sharpe: {sharpe}."
+    )
+    if detailed:
+        bullets.append(
+            f"• **Risk & Spread**: Max Drawdown {mdd}%, 1-Day VaR (95%) {var_95}%, Diversification {div_score}/100 (HHI: {hhi})."
+        )
+        if isinstance(todays_val, (int, float)):
+            bullets.append(
+                f"• **Today's Value (Latest Quotes)**: {ccy}{todays_val:,.2f}."
+            )
+    else:
+        bullets.append(
+            f"• **Downside & Concentration**: Max Drawdown {mdd}%, 1-Day VaR (95%) {var_95}%, HHI {hhi}."
+        )
+    if holdings:
+        bullets.append(f"• **Holdings**: {holdings}.")
+    return bullets
+
+
+def _format_holdings_table(portfolio_ctx: Optional[Dict[str, Any]]) -> str:
+    if not portfolio_ctx:
+        return ""
+    allocs = portfolio_ctx.get("allocations") or []
+    if not allocs:
+        return ""
+    rows = [
+        "| Symbol | Description | Weight % |",
+        "| :--- | :--- | ---: |",
+    ]
+    for a in allocs:
+        sym = a.get("symbol", "")
+        desc = (
+            GOLD_SGB_ANSWER_LABEL
+            if sym == "GOLD_SGB"
+            else (a.get("name") or a.get("category") or sym)
+        )
+        rows.append(f"| {sym} | {desc} | {a.get('weight_pct', 0)}% |")
+    return "\n".join(rows)
+
+
+def _format_time_roi_bullet(time_roi_ctx: Optional[Dict[str, Any]]) -> str:
     if not time_roi_ctx:
         return ""
     s = time_roi_ctx.get("summary") or {}
-    acts = time_roi_ctx.get("activities") or []
-    act_str = ", ".join(
-        f"{a.get('name')} ({a.get('hours')}h, {a.get('output_per_hour')} {a.get('output_unit')}/hr)"
-        for a in acts[:6]
-    )
     return (
-        f"**Time ROI Data**: {s.get('total_hours', 0)}h tracked ({s.get('productive_hours', 0)}h productive, "
-        f"**Time ROI: {s.get('time_roi_pct', 0)}%**). Activities: {act_str}."
+        f"• **Time ROI**: {s.get('time_roi_pct', 0)}% ({s.get('productive_hours', 0)}h productive out of "
+        f"{s.get('total_hours', 0)}h tracked)."
     )
 
 
@@ -236,27 +437,28 @@ def _build_refusal_response(
     question: str,
     portfolio_ctx: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    snapshot = _format_portfolio_snapshot(portfolio_ctx)
-    extra = f"\n\n{snapshot}" if snapshot else ""
+    p_bullets = _format_portfolio_bullets(portfolio_ctx, detailed=False)[:1]
+    bullets = [
+        "• I have to politely decline giving direct security picks or promising returns — Assetra is an educational sandbox, not a financial advisor.",
+        "• **One factor to evaluate is** historical volatility, Max Drawdown, and Sharpe Ratio across your current mix.",
+        "• **You may want to consider** testing weight changes in **Portfolio Simulator** or comparing strategies in **Scenario Comparison**.",
+        *p_bullets,
+    ]
     answer = (
-        "### Educational Boundaries: Why I Cannot Give Trade Recommendations or Guarantees\n\n"
-        "I have to politely decline giving a specific security pick or promising returns. "
-        "Assetra is an **educational financial simulator**, not a registered financial advisor, and market returns "
-        "always carry uncertainty and risk of loss.\n\n"
-        "**What you can explore instead:**\n"
-        "• **One factor to evaluate is** historical volatility, maximum drawdown, and Pearson correlation across your holdings.\n"
-        "• **You may want to consider** testing different weight mixes inside the **Portfolio Simulator** or comparing conservative vs. growth baskets in **Scenario Comparison**.\n"
-        "• Look at your **Diversification Score (HHI)** and **Sharpe Ratio** to understand risk-adjusted trade-offs without chasing predictions."
-        + extra
+        "### Educational Boundaries: No Trade Tips or Guarantees\n\n"
+        + "\n".join(bullets)
+        + "\n\nWant the detailed version?"
     )
     return {
         "answer": ensure_required_closing(answer),
         "mode": "offline",
+        "provider": "offline",
+        "model": None,
         "educational_concepts": ["Educational Boundaries", "Risk-Return Tradeoff", "No Guaranteed Returns"],
         "suggested_followups": [
             "What factors should I evaluate when comparing two allocations?",
             "Explain why diversification lowers single-asset risk.",
-            "How is my current portfolio's Sharpe ratio calculated?",
+            "Want the detailed version?",
         ],
     }
 
@@ -279,6 +481,23 @@ def _detect_history_topic(history: Optional[List[Dict[str, str]]]) -> str:
     return "portfolio"
 
 
+def _finish_short_or_detailed(
+    title: str,
+    data_bullets: List[str],
+    background_bullets: Optional[List[str]] = None,
+    detailed: bool = False,
+    table_block: str = "",
+) -> str:
+    sections = [f"### {title}", "\n".join(data_bullets[:5])]
+    if detailed and table_block:
+        sections.append(table_block)
+    if background_bullets:
+        sections.append("**General background (not from your portfolio)**\n" + "\n".join(background_bullets[:2]))
+    if not detailed:
+        sections.append("Want the detailed version?")
+    return "\n\n".join(s for s in sections if s.strip())
+
+
 def generate_intelligent_educational_response(
     question: str,
     portfolio_ctx: Optional[Dict[str, Any]] = None,
@@ -286,40 +505,44 @@ def generate_intelligent_educational_response(
     asset_ctx: Optional[str] = None,
     time_roi_ctx: Optional[Dict[str, Any]] = None,
     history: Optional[List[Dict[str, str]]] = None,
+    asset_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
-    Conversational, history-aware offline educational engine grounded in active portfolio
-    and SQLite Time ROI metrics. Used when no API key is configured or Gemini is unavailable.
+    Conversational, concise, grounded offline educational engine matching live Dashboard metrics
+    and SQLite Time ROI metrics. Used when OpenRouter is unconfigured or unavailable.
     """
     if is_advisory_or_guarantee_request(question):
         return _build_refusal_response(question, portfolio_ctx)
 
     q_lower = (question or "").lower()
+    detailed = _wants_detailed_answer(question, history)
     m = (portfolio_ctx.get("metrics") or {}) if portfolio_ctx else {}
     vol = m.get("annualized_volatility")
     var_95 = m.get("var_95")
     sharpe = m.get("sharpe_ratio")
     mdd = m.get("max_drawdown")
     hhi = m.get("herfindahl_index")
+    cagr = m.get("expected_cagr")
     div_score = m.get("diversification_score")
     risk_cat = m.get("risk_category", "Balanced")
 
-    portfolio_block = _format_portfolio_snapshot(portfolio_ctx)
-    time_block = _format_time_roi_snapshot(time_roi_ctx)
+    p_bullets = _format_portfolio_bullets(portfolio_ctx, detailed=detailed)
+    t_bullet = _format_time_roi_bullet(time_roi_ctx)
+    table_block = _format_holdings_table(portfolio_ctx) if detailed else ""
 
-    # 0. Natural greetings & "what to do now" navigation help
+    # 0. Natural greetings
     stripped_alpha = re.sub(r"[^a-z\s]", "", q_lower).strip()
     if stripped_alpha in {"hi", "hello", "hey", "ji", "hola", "namaste", "good morning", "good afternoon", "good evening", "yo"}:
-        answer = (
-            "### Hello! Ready to Explore Your Assetra Data\n\n"
-            "I can explain your simulated multi-asset portfolio risk, diversification, scenario trade-offs, and weekly Time ROI metrics.\n\n"
-            "• **Try asking**: *\"Why is my portfolio considered risky?\"*, *\"How does adding gold reduce volatility?\"*, or *\"Summarize my Time ROI activity metrics.\"*\n\n"
-            + (portfolio_block + "\n\n" if portfolio_block else "")
-            + (time_block if time_block else "")
-        )
+        bullets = p_bullets[:2] + ([t_bullet] if t_bullet else [])
+        if not bullets:
+            bullets = ["• Ready to explain your portfolio risk, holdings, and Time ROI metrics."]
+        bullets.append("• Ask why your mix behaves the way it does, or how any holding affects swings.")
+        answer = _finish_short_or_detailed("Hello! Here Is Your Assetra Snapshot", bullets, detailed=detailed)
         return {
             "answer": ensure_required_closing(answer),
             "mode": "offline",
+            "provider": "offline",
+            "model": None,
             "educational_concepts": ["Getting Started", "Portfolio Metrics", "Time ROI"],
             "suggested_followups": [
                 "Why is my portfolio considered risky?",
@@ -329,17 +552,19 @@ def generate_intelligent_educational_response(
         }
 
     if any(k in q_lower for k in ("what to do", "whay to do", "how to use", "what next", "guide me")):
-        answer = (
-            "### What You Can Explore Next in Assetra\n\n"
-            "• **One factor to evaluate is** your risk contribution breakdown on the **Risk Analysis** page (Sharpe, 1-Day VaR, and Pearson correlation matrix).\n"
-            "• **You may want to consider** adjusting asset weights or switching to **₹ / $ direct-amount mode** in **Portfolio Simulator** to see how HHI changes.\n"
-            "• Compare conservative vs. growth baskets in **Scenario Comparison**, or log coding/learning hours in **Time ROI**.\n\n"
-            + (portfolio_block + "\n\n" if portfolio_block else "")
-            + (time_block if time_block else "")
-        )
+        bullets = [
+            "• **One factor to evaluate is** your Volatility, Sharpe Ratio, and 1-Day VaR (95%) on **Risk Analysis**.",
+            "• **You may want to consider** adjusting weights in **Portfolio Simulator** or comparing mixes in **Scenario Comparison**.",
+            *p_bullets[:2],
+        ]
+        if t_bullet and len(bullets) < 5:
+            bullets.append(t_bullet)
+        answer = _finish_short_or_detailed("What You Can Explore Next in Assetra", bullets, detailed=detailed, table_block=table_block)
         return {
             "answer": ensure_required_closing(answer),
             "mode": "offline",
+            "provider": "offline",
+            "model": None,
             "educational_concepts": ["Workflow Guide", "Risk Analysis", "Time ROI"],
             "suggested_followups": [
                 "Why is my portfolio considered risky?",
@@ -348,160 +573,223 @@ def generate_intelligent_educational_response(
             ],
         }
 
-    # Resolve short follow-up questions using prior conversation context
+    # Resolve follow-up topic
     is_followup = bool(history) and (
         len(q_lower.split()) <= 10
-        and any(w in q_lower for w in ("that", "it", "why", "how", "more", "reduce", "those", "this", "explain"))
+        and any(w in q_lower for w in ("that", "it", "why", "how", "more", "reduce", "those", "this", "explain", "yes", "detail", "detailed"))
     )
     inferred_topic = _detect_history_topic(history) if is_followup else ""
 
-    # 1. Follow-up or direct Cryptocurrency risk
-    if "crypto" in q_lower or "bitcoin" in q_lower or "btc" in q_lower or inferred_topic == "crypto":
-        educational_concepts = ["Cryptocurrency Volatility", "Drawdown Severity", "Position Sizing"]
-        followup_note = (
-            "Building on our earlier discussion, cryptocurrency assets carry elevated structural risk:\n\n"
-            if inferred_topic == "crypto"
-            else "Cryptocurrencies (such as BTC, ETH, and SOL) exhibit **Very High Risk** characteristics:\n\n"
+    # 1. Cryptocurrency risk
+    if "crypto" in q_lower or "bitcoin" in q_lower or "btc" in q_lower or "eth" in q_lower or "sol" in q_lower or inferred_topic == "crypto":
+        allocs = (portfolio_ctx or {}).get("allocations") or []
+        crypto_allocs = [a for a in allocs if "crypto" in str(a.get("category", "")).lower()]
+        crypto_note = (
+            "• **Your Crypto Holdings**: "
+            + ", ".join(f"{a.get('symbol')} ({a.get('weight_pct')}%)" for a in crypto_allocs)
+            + "."
+            if crypto_allocs
+            else "• **Your Portfolio Context**: No cryptocurrency weighting is present in the active holdings."
         )
-        answer = (
-            f"### Why Cryptocurrencies Are Considered High Risk\n\n"
-            + followup_note
-            + "• **365-Day Volatility Scaling**: Because crypto trades 24/7 (365 days/year), annualized volatility frequently ranges between 50% and 90%.\n"
-            "• **Deep Historical Drawdowns**: Crypto market cycles have experienced drawdowns exceeding -70% to -85%.\n"
-            "• **One factor to evaluate is** sizing: **you may want to consider** testing small satellite weights (e.g., 2%–10%) in the simulator alongside lower-volatility assets like Gold.\n\n"
-            + (portfolio_block or "")
+        bullets = [
+            crypto_note,
+            *p_bullets[:2],
+        ]
+        if detailed and p_bullets[2:]:
+            bullets.extend(p_bullets[2:])
+        bg = [
+            "• Building on cryptocurrency risk, digital assets trade continuously around the clock, which can amplify price swings and deeper market drops.",
+            "• **One factor to evaluate is** position size: **you may want to consider** testing small crypto weights alongside steadier assets in Portfolio Simulator.",
+        ]
+        answer = _finish_short_or_detailed(
+            "Cryptocurrency Risk & Your Portfolio",
+            bullets,
+            background_bullets=bg,
+            detailed=detailed,
+            table_block=table_block,
         )
         return {
             "answer": ensure_required_closing(answer),
             "mode": "offline",
-            "educational_concepts": educational_concepts,
+            "provider": "offline",
+            "model": None,
+            "educational_concepts": ["Cryptocurrency Volatility", "Position Sizing", "Portfolio Metrics"],
             "suggested_followups": [
+                "Want the detailed version?",
                 "How does adding gold cushion volatility?",
                 "Why is HHI concentration important in my active portfolio?",
-                "How do VaR (95%) and Max Drawdown differ?",
             ],
         }
 
-    # 2. Time ROI & Productivity follow-up or question
-    if (
-        any(k in q_lower for k in ("time roi", "productivity", "coding", "meeting", "hours", "activities"))
-        or inferred_topic == "time_roi"
-    ):
-        educational_concepts = ["Time ROI Ratio", "Output per Hour", "Allocation Efficiency"]
-        insight = time_roi_ctx.get("ai_insight", "") if time_roi_ctx else ""
-        answer = (
-            "### Educational Breakdown of Your Time ROI & Productivity\n\n"
-            "Time ROI measures how much tracked time produces measurable output (**Productive Hours ÷ Total Tracked Hours**), "
-            "alongside per-activity efficiency (**Measurable Output ÷ Time Invested**).\n\n"
-            + (f"• {time_block}\n" if time_block else "")
-            + (f"• **Computed Insight**: {insight}\n\n" if insight else "\n")
-            + "**One factor to evaluate is** shifting low-output hours into high-output blocks; "
-            "**you may want to consider** tracking how output per hour changes over the week."
-            + (f"\n\n{portfolio_block}" if portfolio_block else "")
+    # 2. Time ROI & Productivity
+    if any(k in q_lower for k in ("time roi", "productivity", "coding", "meeting", "hours", "activities")) or inferred_topic == "time_roi":
+        acts = (time_roi_ctx or {}).get("activities") or []
+        top_act = acts[0] if acts else None
+        bullets = [t_bullet or "• **Time ROI**: Tracked weekly hours and output per hour live in Time ROI."]
+        if top_act:
+            bullets.append(
+                f"• **Sample Activity**: {top_act.get('name')} ({top_act.get('hours')}h, {top_act.get('output_per_hour')} {top_act.get('output_unit')}/hr)."
+            )
+        if detailed and len(acts) > 1:
+            for a in acts[1:3]:
+                bullets.append(
+                    f"• **Activity**: {a.get('name')} ({a.get('hours')}h, {a.get('output_per_hour')} {a.get('output_unit')}/hr)."
+                )
+        bullets.extend(p_bullets[:2])
+        bg = [
+            "• **One factor to evaluate is** moving low-output hours into high-output work; **you may want to consider** reviewing weekly output per hour in Time ROI.",
+        ]
+        answer = _finish_short_or_detailed(
+            "Your Time ROI & Portfolio Summary",
+            bullets,
+            background_bullets=bg,
+            detailed=detailed,
         )
         return {
             "answer": ensure_required_closing(answer),
             "mode": "offline",
-            "educational_concepts": educational_concepts,
+            "provider": "offline",
+            "model": None,
+            "educational_concepts": ["Time ROI Ratio", "Output per Hour", "Allocation Efficiency"],
             "suggested_followups": [
-                "How does my active investment portfolio look right now?",
-                "Explain portfolio volatility and Sharpe ratio.",
-            ],
-        }
-
-    # 3. Why risky / volatility / risk analysis
-    if ("why" in q_lower and ("risk" in q_lower or "volatile" in q_lower)) or "volatil" in q_lower or inferred_topic == "volatility":
-        educational_concepts = ["Annualized Volatility", "Value at Risk (VaR)", "Concentration (HHI)"]
-        answer = (
-            f"### Understanding Risk Profile ({risk_cat})\n\n"
-            "Portfolio risk combines individual asset volatility, concentration across holdings (**HHI**), and cross-asset correlations:\n\n"
-            "• **Annualized Volatility**: Standard deviation of daily returns scaled to the market calendar.\n"
-            "• **1-Day VaR (95%)**: Historical threshold daily loss not exceeded 95% of trading days.\n"
-            "• **Max Drawdown**: Largest historical peak-to-trough drop.\n"
-            "• **One factor to evaluate is** capping highly volatile positions; **you may want to consider** simulating lower-correlation diversifiers such as Gold or broad Index Funds.\n\n"
-            + (portfolio_block or "")
-        )
-        return {
-            "answer": ensure_required_closing(answer),
-            "mode": "offline",
-            "educational_concepts": educational_concepts,
-            "suggested_followups": [
-                "How does diversification reduce VaR and drawdown?",
-                "Compare two allocations in Scenario Comparison.",
-                "Explain my Time ROI productivity data.",
-            ],
-        }
-
-    # 4. Diversification / correlation / HHI / Gold
-    if any(k in q_lower for k in ("diversif", "concentrat", "hhi", "correlat", "gold")) or inferred_topic in ("gold", "diversification"):
-        educational_concepts = ["Diversification (HHI)", "Pearson Correlation", "Volatility Cushioning"]
-        answer = (
-            "### Diversification & Cross-Asset Correlation\n\n"
-            "Diversification spreads capital across uncorrelated asset classes (equities, gold, mutual funds, forex, and small satellite holdings) "
-            "so losses in one asset can be cushioned by stability elsewhere.\n\n"
-            "• **HHI Concentration**: Lower Herfindahl-Hirschman Index values indicate smoother weight balance across assets.\n"
-            "• **Gold's Role**: **One factor to evaluate is** Gold's historically low correlation to equities during market stress.\n"
-            "• **You may want to consider** checking the **Risk Analysis** correlation heatmap for exact cross-asset numbers.\n\n"
-            + (portfolio_block or "")
-        )
-        return {
-            "answer": ensure_required_closing(answer),
-            "mode": "offline",
-            "educational_concepts": educational_concepts,
-            "suggested_followups": [
+                "Want the detailed version?",
                 "Why is my portfolio considered risky?",
-                "What are cryptocurrency risks?",
-                "How do I interpret my Sharpe Ratio?",
             ],
         }
 
-    # 5. Scenario comparison context
+    # 3. GOLD_SGB / Gold / Diversification / Correlation / HHI
+    if (
+        any(k in q_lower for k in ("gold", "gold_sgb", "diversif", "concentrat", "hhi", "correlat"))
+        or inferred_topic in ("gold", "diversification")
+    ):
+        allocs = (portfolio_ctx or {}).get("allocations") or []
+        gold_alloc = next((a for a in allocs if a.get("symbol") == "GOLD_SGB"), None)
+        gold_bullet = (
+            f"• **GOLD_SGB ({gold_alloc.get('weight_pct')}%)**: {GOLD_SGB_ANSWER_LABEL}."
+            if gold_alloc
+            else f"• **GOLD_SGB Benchmark Note**: {GOLD_SGB_ANSWER_LABEL}."
+        )
+        bullets = [
+            gold_bullet,
+            f"• **Diversification & Concentration**: Score {div_score}/100, HHI {hhi}, Volatility: {vol}%, historical CAGR (past data): {cagr}%, Sharpe: {sharpe}.",
+            *p_bullets[2:3],
+        ]
+        bg = [
+            "• Spreading holdings across asset classes helps cushion drops when equities or crypto swing.",
+            "• **One factor to evaluate is** cross-asset correlation; **you may want to consider** inspecting the Risk Analysis heatmap.",
+        ]
+        answer = _finish_short_or_detailed(
+            "Diversification & Gold Benchmark Overview",
+            bullets,
+            background_bullets=bg,
+            detailed=detailed,
+            table_block=table_block,
+        )
+        return {
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
+            "provider": "offline",
+            "model": None,
+            "educational_concepts": ["Diversification (HHI)", "Gold Benchmark", "Correlation"],
+            "suggested_followups": [
+                "Want the detailed version?",
+                "Why is my portfolio considered risky?",
+            ],
+        }
+
+    # 4. Why risky / Volatility
+    if ("why" in q_lower and ("risk" in q_lower or "volatile" in q_lower)) or "volatil" in q_lower or inferred_topic == "volatility":
+        bullets = [
+            f"• **Risk Profile ({risk_cat})**: Volatility: {vol}%, Max Drawdown {mdd}%, 1-Day VaR (95%) {var_95}%.",
+            f"• **Return & Efficiency**: historical CAGR (past data): {cagr}%, Sharpe: {sharpe}, HHI {hhi}.",
+            *p_bullets[2:3],
+        ]
+        bg = [
+            "• Volatility reflects how wide past price swings have been, while concentration (HHI) shows if a few holdings drive risk.",
+            "• **You may want to consider** adjusting weights in Portfolio Simulator to observe how VaR and Volatility react.",
+        ]
+        answer = _finish_short_or_detailed(
+            "Understanding Your Portfolio Risk",
+            bullets,
+            background_bullets=bg,
+            detailed=detailed,
+            table_block=table_block,
+        )
+        return {
+            "answer": ensure_required_closing(answer),
+            "mode": "offline",
+            "provider": "offline",
+            "model": None,
+            "educational_concepts": ["Annualized Volatility", "Value at Risk (VaR)", "Concentration (HHI)"],
+            "suggested_followups": [
+                "Want the detailed version?",
+                "How does diversification reduce VaR and drawdown?",
+            ],
+        }
+
+    # 5. Scenario comparison
     if scenario_ctx or "compare" in q_lower or "scenario" in q_lower:
-        educational_concepts = ["Scenario Analysis", "Sharpe Ratio", "Drawdown Tradeoff"]
         p_a = (scenario_ctx or {}).get("portfolio_a") or {}
         p_b = (scenario_ctx or {}).get("portfolio_b") or {}
         m_a = p_a.get("metrics") or {}
         m_b = p_b.get("metrics") or {}
-        comp_lines = ""
+        bullets = []
         if m_a and m_b:
-            comp_lines = (
-                f"\n\n**Compared Portfolios**:\n"
-                f"• **{p_a.get('name', 'Portfolio A')}**: Volatility {m_a.get('annualized_volatility')}%, Sharpe {m_a.get('sharpe_ratio')}, MDD {m_a.get('max_drawdown')}%\n"
-                f"• **{p_b.get('name', 'Portfolio B')}**: Volatility {m_b.get('annualized_volatility')}%, Sharpe {m_b.get('sharpe_ratio')}, MDD {m_b.get('max_drawdown')}%"
+            bullets.append(
+                f"• **{p_a.get('name', 'Portfolio A')}**: Volatility: {m_a.get('annualized_volatility')}%, Sharpe: {m_a.get('sharpe_ratio')}, historical CAGR (past data): {m_a.get('expected_cagr')}%."
             )
-        answer = (
-            "### Evaluating Hypothetical Scenarios\n\n"
-            "When comparing strategies, **one factor to evaluate is** risk-adjusted return (**Sharpe Ratio**) alongside **Max Drawdown** rather than raw return alone. "
-            "**You may want to consider** whether a strategy's historical dips match your comfort horizon."
-            + comp_lines
-            + (f"\n\n{portfolio_block}" if portfolio_block else "")
+            bullets.append(
+                f"• **{p_b.get('name', 'Portfolio B')}**: Volatility: {m_b.get('annualized_volatility')}%, Sharpe: {m_b.get('sharpe_ratio')}, historical CAGR (past data): {m_b.get('expected_cagr')}%."
+            )
+        bullets.extend(p_bullets[:2])
+        bg = [
+            "• **One factor to evaluate is** Sharpe Ratio alongside Max Drawdown rather than looking at historical CAGR (past data) alone.",
+        ]
+        answer = _finish_short_or_detailed(
+            "Comparing Hypothetical Scenarios",
+            bullets or ["• **You may want to consider** running two mixes in Scenario Comparison."],
+            background_bullets=bg,
+            detailed=detailed,
+            table_block=table_block,
         )
         return {
             "answer": ensure_required_closing(answer),
             "mode": "offline",
-            "educational_concepts": educational_concepts,
+            "provider": "offline",
+            "model": None,
+            "educational_concepts": ["Scenario Analysis", "Sharpe Ratio", "Drawdown Tradeoff"],
             "suggested_followups": [
-                "Why does Sharpe ratio matter more than raw return?",
-                "How does Gold affect drawdown?",
+                "Want the detailed version?",
+                "Why does Sharpe ratio matter?",
             ],
         }
 
     # 6. General grounded response
-    educational_concepts = ["Portfolio Metrics", "Risk Management", "Educational Simulation"]
-    answer = (
-        f"### Educational Analysis: \"{question}\"\n\n"
-        "In quantitative portfolio analysis, **one factor to evaluate is** how your asset weights balance expected compounding against volatility, VaR, and drawdown. "
-        "**You may want to consider** testing small weight adjustments in the Portfolio Simulator to see how HHI concentration and risk contributions shift.\n\n"
-        + (portfolio_block or "")
-        + (f"\n\n{time_block}" if time_block else "")
+    bullets = list(p_bullets)
+    if t_bullet and len(bullets) < 5:
+        bullets.append(t_bullet)
+    if not bullets:
+        bullets = ["• No active portfolio metrics were supplied yet."]
+    bg = [
+        "• **One factor to evaluate is** how your holdings balance historical CAGR (past data) against Volatility and Max Drawdown.",
+        "• **You may want to consider** testing small weight changes in Portfolio Simulator.",
+    ]
+    answer = _finish_short_or_detailed(
+        "Your Active Portfolio & Educational Summary",
+        bullets,
+        background_bullets=bg,
+        detailed=detailed,
+        table_block=table_block,
     )
     return {
         "answer": ensure_required_closing(answer),
         "mode": "offline",
-        "educational_concepts": educational_concepts,
+        "provider": "offline",
+        "model": None,
+        "educational_concepts": ["Portfolio Metrics", "Risk Management", "Educational Simulation"],
         "suggested_followups": [
+            "Want the detailed version?",
             "Why is my portfolio considered risky?",
-            "How does diversification work?",
             "Summarize my Time ROI activity metrics.",
         ],
     }
@@ -532,8 +820,8 @@ def _build_openrouter_payload(
     payload: Dict[str, Any] = {
         "model": model_name,
         "messages": messages,
-        "temperature": 0.3,
-        "max_tokens": 900,
+        "temperature": 0.2,
+        "max_tokens": 2048,
     }
     if stream:
         payload["stream"] = True
@@ -547,15 +835,6 @@ def _openrouter_headers(api_key: str) -> Dict[str, str]:
     }
 
 
-def _offline_result(base: Dict[str, Any]) -> Dict[str, Any]:
-    return {
-        **base,
-        "mode": "offline",
-        "provider": "offline",
-        "model": None,
-    }
-
-
 async def answer_financial_query(
     question: str,
     portfolio_ctx: Optional[Dict[str, Any]] = None,
@@ -563,25 +842,31 @@ async def answer_financial_query(
     asset_ctx: Optional[str] = None,
     time_roi_ctx: Optional[Dict[str, Any]] = None,
     history: Optional[List[Dict[str, str]]] = None,
+    asset_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Generate a conversational response using OpenRouter via backend .env settings,
     or gracefully fall back to the offline rule-based engine without exposing raw errors.
     """
     if is_advisory_or_guarantee_request(question):
-        return _offline_result(_build_refusal_response(question, portfolio_ctx))
+        return _build_refusal_response(question, portfolio_ctx)
 
     api_key = get_openrouter_api_key()
     model_name = get_openrouter_model()
     if not api_key or not model_name:
         logger.info("OpenRouter not configured (missing key or model); using Offline mode.")
-        return _offline_result(
-            generate_intelligent_educational_response(
-                question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
-            )
+        return generate_intelligent_educational_response(
+            question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history, asset_catalog
         )
 
-    grounding = build_grounding_context(portfolio_ctx, time_roi_ctx, scenario_ctx, asset_ctx)
+    grounding = build_grounding_context(
+        portfolio_ctx,
+        time_roi_ctx,
+        scenario_ctx,
+        asset_ctx,
+        asset_catalog=asset_catalog,
+        question=question,
+    )
     payload = _build_openrouter_payload(question, grounding, model_name, history, stream=False)
 
     try:
@@ -609,8 +894,8 @@ async def answer_financial_query(
                             "Educational Tutor",
                         ],
                         "suggested_followups": [
+                            "Want the detailed version?",
                             "Why is that risky for my current allocation?",
-                            "What factors help evaluate diversification?",
                             "How does my Time ROI compare this week?",
                         ],
                     }
@@ -626,10 +911,8 @@ async def answer_financial_query(
             type(exc).__name__,
         )
 
-    return _offline_result(
-        generate_intelligent_educational_response(
-            question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
-        )
+    return generate_intelligent_educational_response(
+        question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history, asset_catalog
     )
 
 
@@ -640,6 +923,7 @@ async def stream_financial_query(
     asset_ctx: Optional[str] = None,
     time_roi_ctx: Optional[Dict[str, Any]] = None,
     history: Optional[List[Dict[str, str]]] = None,
+    asset_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Async generator yielding streaming word/token events:
@@ -648,7 +932,7 @@ async def stream_financial_query(
     - {'type': 'done', 'mode': ..., 'provider': ..., 'model': ..., 'answer': ..., 'concepts': [...], 'followups': [...]}
     """
     if is_advisory_or_guarantee_request(question):
-        res = _offline_result(_build_refusal_response(question, portfolio_ctx))
+        res = _build_refusal_response(question, portfolio_ctx)
         yield {
             "type": "meta",
             "mode": res["mode"],
@@ -675,19 +959,26 @@ async def stream_financial_query(
     model_name = get_openrouter_model()
     concepts = ["Portfolio Analytics", "Risk-Return Tradeoff", "Educational Tutor"]
     followups = [
+        "Want the detailed version?",
         "Why is that risky for my current allocation?",
-        "How can I evaluate diversification?",
         "Summarize my Time ROI metrics.",
     ]
 
     if api_key and model_name:
-        grounding = build_grounding_context(portfolio_ctx, time_roi_ctx, scenario_ctx, asset_ctx)
+        grounding = build_grounding_context(
+            portfolio_ctx,
+            time_roi_ctx,
+            scenario_ctx,
+            asset_ctx,
+            asset_catalog=asset_catalog,
+            question=question,
+        )
         payload = _build_openrouter_payload(question, grounding, model_name, history, stream=True)
         accumulated = ""
         meta_sent = False
         used_model = model_name
         try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, read=60.0)) as client:
                 async with client.stream(
                     "POST",
                     OPENROUTER_API_URL,
@@ -725,13 +1016,12 @@ async def stream_financial_query(
                                         "followups": followups,
                                     }
                                 accumulated += piece
-                                for token in re.findall(r"\S+\s*", piece) or [piece]:
-                                    yield {"type": "chunk", "text": token}
+                                yield {"type": "chunk", "text": piece}
                         if accumulated.strip():
                             final_text = ensure_required_closing(accumulated)
                             if len(final_text) > len(accumulated.strip()):
                                 extra = final_text[len(accumulated.strip()):]
-                                for token in re.findall(r"\S+\s*", extra):
+                                for token in re.findall(r"\s*\S+\s*", extra) or [extra]:
                                     yield {"type": "chunk", "text": token}
                             yield {
                                 "type": "done",
@@ -770,10 +1060,8 @@ async def stream_financial_query(
                 return
 
     # Fallback: Offline rule-based streaming word-by-word
-    fallback = _offline_result(
-        generate_intelligent_educational_response(
-            question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history
-        )
+    fallback = generate_intelligent_educational_response(
+        question, portfolio_ctx, scenario_ctx, asset_ctx, time_roi_ctx, history, asset_catalog
     )
     yield {
         "type": "meta",

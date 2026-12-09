@@ -169,7 +169,7 @@ SEED_ASSETS = [
         "market_calendar": "Bullion/MCX (252d)",
         "trading_days_per_year": 252,
         "risk_level": "Low",
-        "description": "Gold 24K (benchmark) priced per gram in INR. Derived from gold price × USD/INR (COMEX GC=F × INR=X ÷ 31.1035 g/oz).",
+        "description": "Gold 24K (benchmark), derived from COMEX gold futures × USD/INR, not an actual Sovereign Gold Bond. Priced per gram in INR (gold price × USD/INR: COMEX GC=F × INR=X ÷ 31.1035 g/oz).",
         "market_cap_or_aum": "Global Bullion",
         "expense_or_pe": "Derived: gold price × USD/INR",
         "asset_metadata": {
@@ -594,7 +594,9 @@ def seed_database_if_empty(db: Session, force_synthetic: bool = False):
         # Ensure GOLD_SGB metadata reflects renamed benchmark & derivation note
         gold_sgb = db.query(Asset).filter(Asset.symbol == "GOLD_SGB").first()
         gold_seed = next((a for a in SEED_ASSETS if a["symbol"] == "GOLD_SGB"), None)
-        if gold_sgb and gold_seed and gold_sgb.name != gold_seed["name"]:
+        if gold_sgb and gold_seed and (
+            gold_sgb.name != gold_seed["name"] or gold_sgb.description != gold_seed["description"]
+        ):
             gold_sgb.name = gold_seed["name"]
             gold_sgb.description = gold_seed["description"]
             gold_sgb.expense_or_pe = gold_seed["expense_or_pe"]

@@ -219,7 +219,7 @@ export default function DashboardView({
           badgeColor={totalGainPct >= 0 ? 'emerald' : 'rose'}
         />
         <MetricCard
-          title="Growth (Yearly CAGR)"
+          title="Growth (Historical CAGR)"
           plainDescription={METRIC_EXPLANATIONS.cagr.plain}
           tooltip={{
             definition: METRIC_EXPLANATIONS.cagr.definition,
@@ -227,9 +227,9 @@ export default function DashboardView({
             testId: 'tooltip-cagr'
           }}
           value={`${metrics.expected_cagr}%`}
-          subtext="Average annual growth"
+          subtext="Historical CAGR (past data)"
           icon={TrendingUp}
-          badge="Backtest Return"
+          badge="Past Backtest"
           badgeColor="cyan"
         />
         <MetricCard

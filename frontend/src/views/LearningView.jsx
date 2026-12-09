@@ -53,7 +53,7 @@ const ASSET_GUIDES = [
     calendar: 'Bullion / MCX — 252 trading days/yr',
     units: 'Grams / ETF Units',
     risk: 'Low (10%–12% Vol)',
-    summary: 'Physical 24K bullion benchmarks, Sovereign Gold Bonds (with 2.5% annual coupon), and liquid Gold ETFs tracked in demat accounts.',
+    summary: 'Gold 24K (benchmark), derived from COMEX gold futures × USD/INR, not an actual Sovereign Gold Bond, plus liquid Gold ETFs tracked in demat accounts.',
     role: 'Portfolio shock absorber during equity drawdowns and monetary inflation hedge.',
     question: 'How does adding gold reduce overall portfolio volatility?'
   },

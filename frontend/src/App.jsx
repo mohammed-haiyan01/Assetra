@@ -148,7 +148,10 @@ export default function App() {
     loadInitialData();
   }, []);
 
-  const handleAskAIWithContext = (prompt) => {
+  const handleAskAIWithContext = (prompt, ctx = null) => {
+    if (ctx?.portfolio) {
+      setCurrentPortfolio(ctx.portfolio);
+    }
     setInitialAIPrompt(prompt);
     navigate('/assistant');
   };

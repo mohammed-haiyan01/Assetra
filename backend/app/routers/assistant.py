@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from ..database import SessionLocal, get_db
-from ..models import AIConversation, AIMessage, TimeActivity, VirtualPortfolio
+from ..models import AIConversation, AIMessage, Asset, TimeActivity, VirtualPortfolio
 from ..schemas import (
     AIChatRequest,
     AIChatResponse,
@@ -66,35 +66,71 @@ def _format_conversation_detail(conv: AIConversation) -> AIConversationDetail:
 
 def _resolve_grounding_data(
     db: Session, payload: AIChatRequest
-) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-    """Resolve active portfolio (from payload or latest SQLite portfolio) and live Time ROI data."""
-    portfolio_ctx = payload.portfolio_context
-    if portfolio_ctx is None:
+) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """Resolve active portfolio (synced with Dashboard SQLite calculations), asset catalog descriptions, and Time ROI."""
+    all_assets = db.query(Asset).all()
+    asset_catalog: Dict[str, Dict[str, Any]] = {
+        a.symbol: {
+            "symbol": a.symbol,
+            "name": a.name,
+            "category": a.category,
+            "currency": a.currency,
+            "current_price": a.current_price,
+            "market_calendar": a.market_calendar,
+            "trading_days_per_year": a.trading_days_per_year,
+            "risk_level": a.risk_level,
+            "description": a.description,
+        }
+        for a in all_assets
+    }
+
+    raw_ctx = payload.portfolio_context if isinstance(payload.portfolio_context, dict) else None
+    target_id = payload.portfolio_id or (raw_ctx.get("id") if raw_ctx else None)
+
+    portfolio_ctx: Optional[Dict[str, Any]] = None
+    if target_id or raw_ctx is None:
         target_portfolio = None
-        if payload.portfolio_id:
+        if target_id:
             target_portfolio = (
                 db.query(VirtualPortfolio)
-                .filter(VirtualPortfolio.id == payload.portfolio_id)
+                .filter(VirtualPortfolio.id == target_id)
                 .first()
             )
         if target_portfolio is None:
             target_portfolio = (
                 db.query(VirtualPortfolio)
-                .order_by(VirtualPortfolio.id.desc())
+                .order_by(VirtualPortfolio.created_at.desc(), VirtualPortfolio.id.desc())
                 .first()
             )
         if target_portfolio is not None:
             sim_resp = format_simulation_response(target_portfolio, db)
             portfolio_ctx = sim_resp.model_dump()
+            if raw_ctx and raw_ctx.get("todays_value") is not None:
+                portfolio_ctx["todays_value"] = raw_ctx.get("todays_value")
+    else:
+        portfolio_ctx = dict(raw_ctx)
+
+    if portfolio_ctx and isinstance(portfolio_ctx.get("allocations"), list):
+        enriched_allocs = []
+        for alloc in portfolio_ctx["allocations"]:
+            item = dict(alloc)
+            sym = item.get("symbol")
+            if sym and sym in asset_catalog:
+                cat_entry = asset_catalog[sym]
+                item.setdefault("name", cat_entry["name"])
+                item["description"] = cat_entry["description"]
+                item.setdefault("market_calendar", cat_entry["market_calendar"])
+            enriched_allocs.append(item)
+        portfolio_ctx["allocations"] = enriched_allocs
 
     time_rows = db.query(TimeActivity).order_by(TimeActivity.id.asc()).all()
     time_roi_ctx = compute_time_roi_dashboard(time_rows) if time_rows else None
-    return portfolio_ctx, time_roi_ctx
+    return portfolio_ctx, time_roi_ctx, asset_catalog
 
 
 def _prepare_turn(
     request: Request, payload: AIChatRequest, db: Session
-) -> tuple[str, int, List[Dict[str, str]], Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+) -> tuple[str, int, List[Dict[str, str]], Optional[Dict[str, Any]], Optional[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """Validate limits, check rate limit, persist user message, and return prior capped history."""
     question = (payload.question or "").strip()
     if not question:
@@ -148,8 +184,8 @@ def _prepare_turn(
     conv.updated_at = datetime.utcnow()
     db.commit()
 
-    portfolio_ctx, time_roi_ctx = _resolve_grounding_data(db, payload)
-    return question, conv.id, history, portfolio_ctx, time_roi_ctx
+    portfolio_ctx, time_roi_ctx, asset_catalog = _resolve_grounding_data(db, payload)
+    return question, conv.id, history, portfolio_ctx, time_roi_ctx, asset_catalog
 
 
 def _save_assistant_message(
@@ -267,7 +303,7 @@ def delete_conversation(conversation_id: int, db: Session = Depends(get_db)):
 async def chat_with_assistant(
     request: Request, payload: AIChatRequest, db: Session = Depends(get_db)
 ):
-    question, conv_id, history, portfolio_ctx, time_roi_ctx = _prepare_turn(
+    question, conv_id, history, portfolio_ctx, time_roi_ctx, asset_catalog = _prepare_turn(
         request, payload, db
     )
     result = await answer_financial_query(
@@ -277,6 +313,7 @@ async def chat_with_assistant(
         asset_ctx=payload.asset_context,
         time_roi_ctx=time_roi_ctx,
         history=history,
+        asset_catalog=asset_catalog,
     )
     answer = result.get("answer", "")
     mode = result.get("mode", "offline")
@@ -303,7 +340,7 @@ async def chat_with_assistant(
 async def stream_chat_with_assistant(
     request: Request, payload: AIChatRequest, db: Session = Depends(get_db)
 ):
-    question, conv_id, history, portfolio_ctx, time_roi_ctx = _prepare_turn(
+    question, conv_id, history, portfolio_ctx, time_roi_ctx, asset_catalog = _prepare_turn(
         request, payload, db
     )
 
@@ -324,6 +361,7 @@ async def stream_chat_with_assistant(
                 asset_ctx=payload.asset_context,
                 time_roi_ctx=time_roi_ctx,
                 history=history,
+                asset_catalog=asset_catalog,
             ):
                 ev_type = ev.get("type")
                 if ev_type == "meta":

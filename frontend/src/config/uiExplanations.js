@@ -101,9 +101,9 @@ export const METRIC_EXPLANATIONS = {
     hint: 'Higher is better for current virtual P&L.'
   },
   cagr: {
-    plain: 'Average yearly growth rate of your mix in the backtest',
-    definition: 'Compound Annual Growth Rate smooths ups and downs into one steady annual percentage.',
-    hint: 'Higher is better for long-term compounding.'
+    plain: 'Historical CAGR (past data) from the backtest',
+    definition: 'Historical Compound Annual Growth Rate from past prices only; never implies future returns.',
+    hint: 'Higher reflects stronger past compounding in this backtest.'
   },
   volatility: {
     plain: 'How much your money swings up and down in a year',

@@ -431,6 +431,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
   });
 
   test('10. AI Assistant page: streaming chat, Offline mode badge, follow-up history, Copy & grounding', async ({ page }) => {
+    test.setTimeout(120000);
     await acceptAdvisoryConsent(page);
     await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
     await expect(page).toHaveURL(/\/assistant$/);
@@ -442,16 +443,18 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
 
     const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
 
-    // Turn 1: Cryptocurrency risk (observe streaming + Stop button + Offline mode badge)
+    // Turn 1: Cryptocurrency risk (observe streaming + active provider or Offline mode badge)
     const q1 = 'What are the risks of investing heavily in cryptocurrency?';
     await chatInput.fill(q1);
     await page.getByRole('button', { name: 'Ask', exact: true }).click();
 
     await expect(page.locator('p', { hasText: q1 }).first()).toBeVisible();
-    // Stop button or typing indicator briefly renders during SSE streaming; wait for completion
-    await expect(page.getByTestId('offline-mode-badge').first()).toBeVisible({ timeout: 20000 });
-    await expect(page.getByText(/365-Day Volatility Scaling/i).last()).toBeVisible({ timeout: 20000 });
-    await expect(page.getByText('Assetra provides educational and simulated insights, not guaranteed investment advice.').last()).toBeVisible({ timeout: 20000 });
+    await expect(
+      page.getByTestId('provider-model-badge').or(page.getByTestId('offline-mode-badge')).first()
+    ).toBeVisible({ timeout: 30000 });
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText(/General background \(not from your portfolio\)/i, { timeout: 45000 });
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText(/Want the detailed version\?/i, { timeout: 20000 });
+    await expect(page.getByText('Assetra provides educational and simulated insights, not guaranteed investment advice.').last()).toBeVisible({ timeout: 45000 });
 
     // Turn 2: Follow-up relying on conversation history ("Why is that risky?")
     const q2 = 'Why is that risky?';
@@ -461,8 +464,9 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.locator('p', { hasText: q2 }).last()).toBeVisible();
     // Second assistant reply resolves "that" from Turn 1 crypto discussion and grounds in active portfolio numbers
     const assistantBubbles = page.getByTestId('chat-msg-assistant');
-    await expect(assistantBubbles.last()).toContainText(/Building on our earlier discussion|cryptocurrency/i, { timeout: 20000 });
-    await expect(assistantBubbles.last()).toContainText(/Volatility:/i, { timeout: 20000 });
+    await expect(assistantBubbles.last()).toContainText(/crypto|cryptocurrency|BTC|portfolio/i, { timeout: 45000 });
+    await expect(assistantBubbles.last()).toContainText(/volatility/i, { timeout: 30000 });
+    await expect(assistantBubbles.last()).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.', { timeout: 45000 });
 
     // Test Copy button on latest answer
     const copyBtn = assistantBubbles.last().getByTestId('copy-answer-btn');
@@ -1413,6 +1417,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
   });
 
   test('23. AI Assistant hideable chat history: toggle width, reload persistence, hidden New chat, Clear all & mobile drawer', async ({ page }) => {
+    test.setTimeout(120000);
     await acceptAdvisoryConsent(page);
     await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
     await expect(page).toHaveURL(/\/assistant$/);
@@ -1433,7 +1438,8 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
     await chatInput.fill('What is Time ROI?');
     await page.getByRole('button', { name: 'Ask', exact: true }).click();
-    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Time ROI', { timeout: 20000 });
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Time ROI', { timeout: 30000 });
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.', { timeout: 30000 });
     await expect(async () => {
       expect(Number(await page.getByTestId('saved-chats-count').innerText())).toBeGreaterThanOrEqual(1);
     }).toPass();
@@ -1473,7 +1479,7 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByTestId('chat-msg-user').last()).toHaveText('Explain Sharpe ratio briefly');
     await expect(page.getByTestId('chat-msg-assistant').last()).toContainText(
       'Assetra provides educational and simulated insights, not guaranteed investment advice.',
-      { timeout: 20000 }
+      { timeout: 45000 }
     );
 
     // 5. Show panel again -> panel opens and chat area narrows back
@@ -1509,7 +1515,10 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     // Send a quick message on mobile so saved chat list has an item to click
     await chatInput.fill('hi');
     await page.getByRole('button', { name: 'Ask', exact: true }).click();
-    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText('Hello!', { timeout: 20000 });
+    await expect(page.getByTestId('chat-msg-assistant').last()).toContainText(
+      'Assetra provides educational and simulated insights, not guaranteed investment advice.',
+      { timeout: 45000 }
+    );
 
     // Open drawer -> Escape closes it
     await toggleBtn.click();
@@ -1528,5 +1537,60 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(mobileDrawer).toHaveAttribute('data-open', 'true');
     await page.getByTestId('saved-chats-list').locator('[role="button"]').first().click();
     await expect(mobileDrawer).toHaveAttribute('data-open', 'false');
+  });
+
+  test('24. AI Assistant accuracy: matches Dashboard metrics, GOLD_SGB description, historical CAGR & concise format', async ({ page }) => {
+    test.setTimeout(120000);
+    await acceptAdvisoryConsent(page);
+
+    // Read active portfolio metrics directly from Dashboard & API
+    const simsRes = await page.request.get('/api/simulations');
+    expect(simsRes.ok()).toBe(true);
+    const sims = await simsRes.json();
+    const active = sims[0];
+    const m = active.metrics;
+
+    await expect(page.getByTestId('dashboard-primary-metrics')).toContainText(`${m.expected_cagr}%`);
+    await expect(page.getByTestId('dashboard-primary-metrics')).toContainText(`${m.annualized_volatility}%`);
+    await expect(page.getByTestId('dashboard-primary-metrics')).toContainText('Historical CAGR (past data)');
+
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    await page.getByTestId('new-chat-btn').click();
+
+    const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
+    await chatInput.fill('Explain GOLD_SGB and my portfolio performance');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+
+    const bubble = page.getByTestId('chat-msg-assistant').last();
+    await expect(bubble.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 45000 });
+    await expect(bubble).toContainText(/Want the detailed version\?/i, { timeout: 10000 });
+    await expect(bubble).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.');
+
+    const text = await bubble.innerText();
+    expect(text).toContain('Gold 24K (benchmark), derived from COMEX gold futures × USD/INR');
+    expect(text.toLowerCase()).toContain('historical cagr (past data)');
+    expect(text).toContain(`${m.expected_cagr}%`);
+    expect(text).toContain(`${m.annualized_volatility}%`);
+    expect(text).toContain(`${m.sharpe_ratio}`);
+    expect(text.toLowerCase()).not.toContain('sovereign gold bond');
+    expect(text.toLowerCase()).not.toContain('lock-in');
+    expect(text.toLowerCase()).not.toContain('expected cagr');
+
+    // Crypto risk question verifies separate General background section
+    await chatInput.fill('What are the risks of investing heavily in cryptocurrency?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    const cryptoBubble = page.getByTestId('chat-msg-assistant').last();
+    await expect(cryptoBubble.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 45000 });
+    await expect(cryptoBubble).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.', { timeout: 15000 });
+    const cryptoText = await cryptoBubble.innerText();
+    expect(cryptoText.toLowerCase()).toContain('general background (not from your portfolio)');
+    expect(cryptoText.toLowerCase()).not.toContain('expected cagr');
+
+    // Financial Learning page also describes GOLD_SGB accurately
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'Financial Learning', exact: true }).click();
+    await expect(page).toHaveURL(/\/learning$/);
+    await page.getByRole('button', { name: /Gold/i }).first().click();
+    await expect(page.getByText(/not an actual Sovereign Gold Bond/i)).toBeVisible();
   });
 });
