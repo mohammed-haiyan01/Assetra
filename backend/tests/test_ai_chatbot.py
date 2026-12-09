@@ -544,3 +544,130 @@ def test_11_local_mock_ai_header_never_calls_openrouter_and_429_triggers_offline
     assert "429" not in done_ev["answer"]
     assert done_ev["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
     _req("DELETE", f"/api/assistant/conversations/{done_ev['conversation_id']}")
+
+
+def test_12_topic_routing_word_boundaries_and_explicit_intents(monkeypatch):
+    """Ensure short crypto tokens ('eth', 'sol', 'btc') never hijack normal English words and topics route accurately."""
+    _patch_openrouter(monkeypatch, key="", model="")
+
+    cases = [
+        ("Explain whether diversification lowers risk", "Diversification & Gold Benchmark Overview"),
+        ("What method measures portfolio volatility?", "Understanding Your Portfolio Risk"),
+        ("Tell me something about Time ROI", "Your Time ROI & Portfolio Summary"),
+        ("Is gold a good solution for hedging?", "Diversification & Gold Benchmark Overview"),
+        ("How does Time ROI work?", "Your Time ROI & Portfolio Summary"),
+        ("Explain volatility", "Understanding Your Portfolio Risk"),
+        ("How does gold help?", "Diversification & Gold Benchmark Overview"),
+        ("Explain diversification", "Diversification & Gold Benchmark Overview"),
+        ("Why is my portfolio risky?", "Understanding Your Portfolio Risk"),
+    ]
+
+    for question, expected_heading in cases:
+        r = _req("POST", "/api/assistant/chat", json={"question": question})
+        assert r.status_code == 200, f"Failed for question={question!r}: {r.text}"
+        ans = r.json()["answer"]
+        assert expected_heading in ans, f"For {question!r}, expected {expected_heading!r}, got:\n{ans}"
+        assert "Cryptocurrency Risk & Your Portfolio" not in ans, (
+            f"Question {question!r} wrongly routed to Cryptocurrency Risk:\n{ans}"
+        )
+        assert ans.endswith(ai_advisor.REQUIRED_CLOSING)
+        _req("DELETE", f"/api/assistant/conversations/{r.json()['conversation_id']}")
+
+
+def test_13_history_isolation_current_question_priority_and_crypto_followup(monkeypatch):
+    """Assistant replies with BTC holdings must not poison subsequent turns; genuine crypto follow-ups still work."""
+    _patch_openrouter(monkeypatch, key="", model="")
+
+    # Part A: Non-crypto history containing BTC holdings in assistant bullet must not poison Turn 2
+    r1 = _req("POST", "/api/assistant/chat", json={"question": "Explain diversification"})
+    assert r1.status_code == 200
+    cid = r1.json()["conversation_id"]
+    assert "Diversification & Gold Benchmark Overview" in r1.json()["answer"]
+
+    r2 = _req("POST", "/api/assistant/chat", json={"conversation_id": cid, "question": "Why is my portfolio risky?"})
+    assert r2.status_code == 200
+    assert "Understanding Your Portfolio Risk" in r2.json()["answer"]
+    assert "Cryptocurrency Risk & Your Portfolio" not in r2.json()["answer"]
+
+    # Part B: Genuine crypto question -> genuine short follow-up -> explicit topic switch overrides crypto history
+    r3 = _req(
+        "POST",
+        "/api/assistant/chat",
+        json={"conversation_id": cid, "question": "What are the risks of investing heavily in cryptocurrency?"},
+    )
+    assert r3.status_code == 200
+    assert "Cryptocurrency Risk & Your Portfolio" in r3.json()["answer"]
+
+    r4 = _req(
+        "POST",
+        "/api/assistant/chat",
+        json={"conversation_id": cid, "question": "Why is that risky?"},
+    )
+    assert r4.status_code == 200
+    assert "Cryptocurrency Risk & Your Portfolio" in r4.json()["answer"]
+
+    r5 = _req(
+        "POST",
+        "/api/assistant/chat",
+        json={"conversation_id": cid, "question": "How does Time ROI work?"},
+    )
+    assert r5.status_code == 200
+    assert "Your Time ROI & Portfolio Summary" in r5.json()["answer"]
+
+    r6 = _req(
+        "POST",
+        "/api/assistant/chat",
+        json={"conversation_id": cid, "question": "How does gold help?"},
+    )
+    assert r6.status_code == 200
+    assert "Diversification & Gold Benchmark Overview" in r6.json()["answer"]
+
+    # Generic words ("why", "more", "that", "it", "this") in unrelated sentences do NOT trigger follow-up
+    r7 = _req(
+        "POST",
+        "/api/assistant/chat",
+        json={"conversation_id": cid, "question": "I need more coffee why is the sky blue?"},
+    )
+    assert r7.status_code == 200
+    assert "I'm not sure what you mean" in r7.json()["answer"]
+    assert "Cryptocurrency Risk & Your Portfolio" not in r7.json()["answer"]
+
+    _req("DELETE", f"/api/assistant/conversations/{cid}")
+
+
+def test_14_nonsense_random_and_unrelated_questions_return_clarification(monkeypatch):
+    """Nonsense strings, random characters, and unrelated questions must ask for clarification without guessing or crypto routing."""
+    _patch_openrouter(monkeypatch, key="", model="")
+
+    # Seed prior crypto conversation to verify nonsense/unrelated inputs never inherit crypto
+    r_seed = _req(
+        "POST",
+        "/api/assistant/chat",
+        json={"question": "Explain cryptocurrency volatility"},
+    )
+    assert r_seed.status_code == 200
+    cid = r_seed.json()["conversation_id"]
+
+    unclear_inputs = [
+        "erfcghb",
+        "asdfgh",
+        "qwerty123",
+        "!@#$%^&* 42",
+        "What is the weather in Tokyo tomorrow?",
+        "whether it will rain on Friday",
+        "method to bake sourdough bread",
+        "something totally unrelated about movies",
+        "solution for repairing a bicycle chain",
+    ]
+    for q in unclear_inputs:
+        r = _req("POST", "/api/assistant/chat", json={"conversation_id": cid, "question": q})
+        assert r.status_code == 200
+        ans = r.json()["answer"]
+        assert "I'm not sure what you mean" in ans, f"Expected clarification for {q!r}, got:\n{ans}"
+        assert "Could you rephrase your question" in ans
+        assert "Cryptocurrency Risk & Your Portfolio" not in ans
+        assert "Your Active Portfolio & Educational Summary" not in ans
+        assert "Backtest value" not in ans
+        assert ans.endswith(ai_advisor.REQUIRED_CLOSING)
+
+    _req("DELETE", f"/api/assistant/conversations/{cid}")

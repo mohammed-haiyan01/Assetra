@@ -1620,7 +1620,24 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(assistantMsg).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.');
     const bodyText = await assistantMsg.innerText();
     expect(bodyText.toLowerCase()).toContain('volatility');
+    expect(bodyText).not.toContain('Cryptocurrency Risk & Your Portfolio');
     expect(bodyText).not.toContain('429');
+
+    // Verify subsequent Time ROI question routes accurately (not stuck on crypto/previous topic)
+    await chatInput.fill('How does Time ROI work?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    const timeRoiMsg = page.getByTestId('chat-msg-assistant').last();
+    await expect(timeRoiMsg.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 20000 });
+    await expect(timeRoiMsg).toContainText('Time ROI');
+    await expect(timeRoiMsg).not.toContainText('Cryptocurrency Risk & Your Portfolio');
+
+    // Verify nonsense text prompts politely for clarification instead of guessing an answer
+    await chatInput.fill('erfcghb');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+    const unclearMsg = page.getByTestId('chat-msg-assistant').last();
+    await expect(unclearMsg.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 20000 });
+    await expect(unclearMsg).toContainText("I'm not sure what you mean");
+    await expect(unclearMsg).not.toContainText('Cryptocurrency Risk & Your Portfolio');
   });
 
   test('26. AI Assistant live check: verifies real OpenRouter call when LIVE_AI_CHECK=1', async ({ page }) => {

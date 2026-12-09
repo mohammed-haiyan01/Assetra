@@ -165,18 +165,10 @@ def is_advisory_or_guarantee_request(question: str) -> bool:
 
 def _wants_detailed_answer(question: str, history: Optional[List[Dict[str, str]]] = None) -> bool:
     q = (question or "").lower().strip()
-    if any(
-        kw in q
-        for kw in (
-            "detail",
-            "detailed",
-            "table",
-            "breakdown",
-            "full version",
-            "in-depth",
-            "in depth",
-            "elaborate",
-        )
+    if re.search(
+        r"\b(?:detail|detailed|details|table|breakdown|full\s+version|in[- ]depth|elaborate)\b",
+        q,
+        flags=re.IGNORECASE,
     ):
         return True
     if history and q in {"yes", "yes please", "sure", "ok", "okay", "show me", "please"}:
@@ -464,22 +456,180 @@ def _build_refusal_response(
     }
 
 
-def _detect_history_topic(history: Optional[List[Dict[str, str]]]) -> str:
-    """Inspect recent conversation history to resolve follow-up questions like 'why is that risky?'."""
+_CRYPTO_TOPIC_RE = re.compile(
+    r"\b(?:crypto|cryptocurrency|cryptocurrencies|bitcoin|btc|ethereum|eth|solana|sol)\b",
+    re.IGNORECASE,
+)
+_TIME_ROI_TOPIC_RE = re.compile(
+    r"\b(?:time\s*roi|productivity|productive|hours?|coding|meetings?|activit(?:y|ies)|output\s+per\s+hour)\b",
+    re.IGNORECASE,
+)
+_GOLD_DIV_TOPIC_RE = re.compile(
+    r"\b(?:gold_sgb|gold|bullion|diversif\w*|concentrat\w*|herfindahl|hhi|correlat\w*|hedge|hedging|hedged|rebalanc\w*)\b",
+    re.IGNORECASE,
+)
+_RISK_METRICS_TOPIC_RE = re.compile(
+    r"\b(?:volatil\w*|drawdown|max\s+drawdown|var|value\s+at\s+risk|sharpe|cagr|standard\s+deviation|std\s+dev|downside|my\s+portfolio|portfolio\s+risk|portfolio\s+metrics|portfolio\s+performance|active\s+portfolio)\b",
+    re.IGNORECASE,
+)
+_RISK_PREDICATE_RE = re.compile(r"\b(?:risk|risky|risks)\b", re.IGNORECASE)
+_SCENARIO_TOPIC_RE = re.compile(
+    r"\b(?:scenarios?|what[- ]?if|compare\s+(?:portfolios?|mix(?:es)?|allocations?|scenarios?))\b",
+    re.IGNORECASE,
+)
+_PORTFOLIO_GENERAL_RE = re.compile(
+    r"\b(?:portfolio|holdings?|allocations?|backtest|returns?|pnl|starter\s+portfolio|mutual\s+funds?|etfs?|nav|equit(?:y|ies)|stocks?|forex|simulat\w*|personalized\s+plan|ml\s+insights|k[- ]?means|asset\s+mix)\b",
+    re.IGNORECASE,
+)
+_FOLLOWUP_EXACT_SET = {
+    "yes",
+    "yes please",
+    "sure",
+    "ok",
+    "okay",
+    "show me",
+    "please",
+    "more",
+    "more please",
+    "tell me more",
+    "more details",
+    "detailed version",
+    "full version",
+    "go on",
+    "continue",
+    "elaborate",
+    "explain more",
+    "why",
+    "why?",
+    "how",
+    "how?",
+    "how come",
+    "why so",
+}
+_FOLLOWUP_PHRASE_RES = (
+    re.compile(
+        r"^(?:and\s+|but\s+|so\s+)?(?:why|how)\s+(?:is|are|was|were|does|do|can|would|could|did)\s+(?:that|it|this|those)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:please\s+|can you\s+|could you\s+)?(?:explain|clarify|elaborate\s+on|expand\s+on|break\s+down|summarize)\s+(?:that|it|this|those)(?:\s+(?:further|more|simply|briefly|in\s+detail))?[\?\.\!]*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:and\s+)?(?:what|how)\s+about\s+(?:that|it|this|those)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:tell me more about|more on)\s+(?:that|it|this|those)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _question_mentions_catalog_symbol(
+    question: str,
+    portfolio_ctx: Optional[Dict[str, Any]] = None,
+    asset_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> bool:
+    tokens = set(re.findall(r"[A-Z0-9_]{2,}", (question or "").upper()))
+    if not tokens:
+        return False
+    known_symbols = set((asset_catalog or {}).keys())
+    for alloc in (portfolio_ctx or {}).get("allocations") or []:
+        sym = alloc.get("symbol")
+        if sym:
+            known_symbols.add(str(sym).upper())
+    return bool(tokens & known_symbols)
+
+
+def _classify_explicit_topic(
+    question: str,
+    portfolio_ctx: Optional[Dict[str, Any]] = None,
+    scenario_ctx: Optional[Dict[str, Any]] = None,
+    asset_ctx: Optional[str] = None,
+    asset_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
+    include_generic_risk: bool = True,
+) -> str:
+    """Classify the explicit financial topic of a single user turn using whole-word boundaries."""
+    q = (question or "").strip()
+    if not q:
+        return ""
+    if _CRYPTO_TOPIC_RE.search(q):
+        return "crypto"
+    if _TIME_ROI_TOPIC_RE.search(q):
+        return "time_roi"
+    if _GOLD_DIV_TOPIC_RE.search(q) or (asset_ctx and asset_ctx.upper() == "GOLD_SGB"):
+        return "gold"
+    if _SCENARIO_TOPIC_RE.search(q) or scenario_ctx:
+        return "scenario"
+    if _RISK_METRICS_TOPIC_RE.search(q):
+        return "volatility"
+    if include_generic_risk and _RISK_PREDICATE_RE.search(q):
+        return "volatility"
+    if (
+        _PORTFOLIO_GENERAL_RE.search(q)
+        or asset_ctx
+        or _question_mentions_catalog_symbol(q, portfolio_ctx, asset_catalog)
+    ):
+        return "portfolio"
+    return ""
+
+
+def _is_genuine_followup(question: str, history: Optional[List[Dict[str, str]]]) -> bool:
+    """Return True only for short, unmistakable contextual follow-ups referencing the previous turn."""
+    if not history:
+        return False
+    q_norm = re.sub(r"\s+", " ", (question or "").strip().lower())
+    q_plain = re.sub(r"[\?\.\!]+$", "", q_norm).strip()
+    if q_norm in _FOLLOWUP_EXACT_SET or q_plain in _FOLLOWUP_EXACT_SET:
+        return True
+    if len(q_plain.split()) > 12:
+        return False
+    return any(pat.search(q_norm) for pat in _FOLLOWUP_PHRASE_RES)
+
+
+def _detect_history_topic(
+    history: Optional[List[Dict[str, str]]],
+    portfolio_ctx: Optional[Dict[str, Any]] = None,
+    asset_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> str:
+    """Inspect only prior USER messages (most recent first) to resolve contextual follow-ups."""
     if not history:
         return ""
-    recent_text = " ".join(m.get("content", "").lower() for m in history[-4:])
-    if any(k in recent_text for k in ("crypto", "bitcoin", "btc", "ethereum", "eth", "sol")):
-        return "crypto"
-    if any(k in recent_text for k in ("gold", "bullion", "gold_sgb", "hedge")):
-        return "gold"
-    if any(k in recent_text for k in ("time roi", "coding", "meetings", "productivity")):
-        return "time_roi"
-    if any(k in recent_text for k in ("volatil", "standard deviation", "drawdown", "var ")):
-        return "volatility"
-    if any(k in recent_text for k in ("diversif", "hhi", "correlation")):
-        return "diversification"
-    return "portfolio"
+    for msg in reversed(history[-MAX_HISTORY_MESSAGES:]):
+        if msg.get("role") != "user":
+            continue
+        topic = _classify_explicit_topic(
+            msg.get("content", ""),
+            portfolio_ctx=portfolio_ctx,
+            asset_catalog=asset_catalog,
+            include_generic_risk=True,
+        )
+        if topic:
+            return topic
+    return ""
+
+
+def _build_clarification_response() -> Dict[str, Any]:
+    """Return a concise clarification when input is gibberish, unclear, or unrelated to Assetra."""
+    answer = (
+        "I'm not sure what you mean — I didn't recognize a question about your Assetra portfolio, "
+        "market risk concepts, or Time ROI.\n\n"
+        "Could you rephrase your question or be a little more specific? For example, you can ask "
+        "about portfolio volatility, diversification, `GOLD_SGB`, cryptocurrency risk, or Time ROI."
+    )
+    return {
+        "answer": ensure_required_closing(answer),
+        "mode": "offline",
+        "provider": "offline",
+        "model": None,
+        "educational_concepts": ["Clarification Needed"],
+        "suggested_followups": [
+            "Why is my portfolio risky?",
+            "How does diversification work?",
+            "How does Time ROI work?",
+        ],
+    }
 
 
 def _finish_short_or_detailed(
@@ -552,7 +702,7 @@ def generate_intelligent_educational_response(
             ],
         }
 
-    if any(k in q_lower for k in ("what to do", "whay to do", "how to use", "what next", "guide me")):
+    if re.search(r"\b(?:what to do|whay to do|how to use|what next|guide me)\b", q_lower):
         bullets = [
             "• **One factor to evaluate is** your Volatility, Sharpe Ratio, and 1-Day VaR (95%) on **Risk Analysis**.",
             "• **You may want to consider** adjusting weights in **Portfolio Simulator** or comparing mixes in **Scenario Comparison**.",
@@ -574,15 +724,35 @@ def generate_intelligent_educational_response(
             ],
         }
 
-    # Resolve follow-up topic
-    is_followup = bool(history) and (
-        len(q_lower.split()) <= 10
-        and any(w in q_lower for w in ("that", "it", "why", "how", "more", "reduce", "those", "this", "explain", "yes", "detail", "detailed"))
+    # Explicit intent in the current question ALWAYS takes precedence over conversation history.
+    explicit_subject = _classify_explicit_topic(
+        question,
+        portfolio_ctx=portfolio_ctx,
+        scenario_ctx=scenario_ctx,
+        asset_ctx=asset_ctx,
+        asset_catalog=asset_catalog,
+        include_generic_risk=False,
     )
-    inferred_topic = _detect_history_topic(history) if is_followup else ""
+    if explicit_subject:
+        topic = explicit_subject
+    elif _is_genuine_followup(question, history):
+        topic = _detect_history_topic(
+            history,
+            portfolio_ctx=portfolio_ctx,
+            asset_catalog=asset_catalog,
+        )
+        if not topic and _RISK_PREDICATE_RE.search(q_lower):
+            topic = "volatility"
+    elif _RISK_PREDICATE_RE.search(q_lower):
+        topic = "volatility"
+    else:
+        return _build_clarification_response()
+
+    if not topic:
+        return _build_clarification_response()
 
     # 1. Cryptocurrency risk
-    if "crypto" in q_lower or "bitcoin" in q_lower or "btc" in q_lower or "eth" in q_lower or "sol" in q_lower or inferred_topic == "crypto":
+    if topic == "crypto":
         allocs = (portfolio_ctx or {}).get("allocations") or []
         crypto_allocs = [a for a in allocs if "crypto" in str(a.get("category", "")).lower()]
         crypto_note = (
@@ -623,7 +793,7 @@ def generate_intelligent_educational_response(
         }
 
     # 2. Time ROI & Productivity
-    if any(k in q_lower for k in ("time roi", "productivity", "coding", "meeting", "hours", "activities")) or inferred_topic == "time_roi":
+    if topic == "time_roi":
         acts = (time_roi_ctx or {}).get("activities") or []
         top_act = acts[0] if acts else None
         bullets = [t_bullet or "• **Time ROI**: Tracked weekly hours and output per hour live in Time ROI."]
@@ -659,10 +829,7 @@ def generate_intelligent_educational_response(
         }
 
     # 3. GOLD_SGB / Gold / Diversification / Correlation / HHI
-    if (
-        any(k in q_lower for k in ("gold", "gold_sgb", "diversif", "concentrat", "hhi", "correlat"))
-        or inferred_topic in ("gold", "diversification")
-    ):
+    if topic == "gold":
         allocs = (portfolio_ctx or {}).get("allocations") or []
         gold_alloc = next((a for a in allocs if a.get("symbol") == "GOLD_SGB"), None)
         gold_bullet = (
@@ -699,7 +866,7 @@ def generate_intelligent_educational_response(
         }
 
     # 4. Why risky / Volatility
-    if ("why" in q_lower and ("risk" in q_lower or "volatile" in q_lower)) or "volatil" in q_lower or inferred_topic == "volatility":
+    if topic == "volatility":
         bullets = [
             f"• **Risk Profile ({risk_cat})**: Volatility: {vol}%, Max Drawdown {mdd}%, 1-Day VaR (95%) {var_95}%.",
             f"• **Return & Efficiency**: historical CAGR (past data): {cagr}%, Sharpe: {sharpe}, HHI {hhi}.",
@@ -729,7 +896,7 @@ def generate_intelligent_educational_response(
         }
 
     # 5. Scenario comparison
-    if scenario_ctx or "compare" in q_lower or "scenario" in q_lower:
+    if topic == "scenario":
         p_a = (scenario_ctx or {}).get("portfolio_a") or {}
         p_b = (scenario_ctx or {}).get("portfolio_b") or {}
         m_a = p_a.get("metrics") or {}
@@ -765,7 +932,7 @@ def generate_intelligent_educational_response(
             ],
         }
 
-    # 6. General grounded response
+    # 6. General portfolio / asset response (only when portfolio/asset terms actually matched)
     bullets = list(p_bullets)
     if t_bullet and len(bullets) < 5:
         bullets.append(t_bullet)
