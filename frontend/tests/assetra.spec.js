@@ -69,12 +69,13 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(desktopSidebar).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Balanced Starter Portfolio' })).toBeVisible();
 
-    // 1. Default state: icon-only (~64px wide), dividers visible, group headings hidden, tooltip active, active highlighted + aria-current, Settings last at bottom
+    // 1. Default state: icon-only (~64px wide), flat list with no section headings or collapsed dividers, tooltip active, active highlighted + aria-current, Settings last at bottom
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false');
     await expect(desktopSidebar).toHaveAttribute('data-pinned', 'false');
     await expect(desktopSidebar.getByTestId('sidebar-active-indicator-dashboard')).toBeVisible();
-    await expect(desktopSidebar.getByTestId('sidebar-heading-start')).toHaveCount(0);
-    await expect(desktopSidebar.getByTestId('sidebar-divider-markets')).toBeVisible();
+    await expect(desktopSidebar.locator('[data-testid^="sidebar-heading-"]')).toHaveCount(0);
+    await expect(desktopSidebar.locator('[data-testid^="sidebar-divider-"]')).toHaveCount(0);
+    await expect(desktopSidebar.getByRole('separator')).toHaveCount(0);
     const dashLink = desktopSidebar.getByRole('link', { name: 'Dashboard', exact: true });
     await expect(dashLink).toHaveAttribute('title', 'Dashboard');
     await expect(dashLink).toHaveAttribute('aria-current', 'page');
@@ -99,12 +100,25 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     }).toPass({ timeout: 2000 });
     await page.waitForTimeout(250);
 
-    await expect(desktopSidebar.getByTestId('sidebar-heading-start')).toHaveText('Start');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-markets')).toHaveText('Markets');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-analyse')).toHaveText('Analyse');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-time')).toHaveText('Time');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-intelligence')).toHaveText('Intelligence');
-    await expect(desktopSidebar.getByTestId('sidebar-heading-learn')).toHaveText('Learn');
+    await expect(desktopSidebar.locator('[data-testid^="sidebar-heading-"]')).toHaveCount(0);
+    await expect(desktopSidebar.locator('[data-testid^="sidebar-divider-"]')).toHaveCount(0);
+    await expect(desktopSidebar.getByRole('separator')).toHaveCount(0);
+    const navLabels = await desktopSidebar.locator('nav a').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('aria-label'))
+    );
+    expect(navLabels).toEqual([
+      'Dashboard',
+      'Personalized Plan',
+      'Explore Assets',
+      'Portfolio Simulator',
+      'Scenario Comparison',
+      'Risk Analysis',
+      'Time ROI',
+      'Productivity',
+      'ML Insights',
+      'AI Assistant',
+      'Financial Learning',
+    ]);
     await expect(dashLink).not.toHaveAttribute('title');
     await expect(desktopSidebar.getByTestId('sidebar-active-indicator-dashboard')).toBeVisible();
 

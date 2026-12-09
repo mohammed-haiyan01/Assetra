@@ -20,62 +20,23 @@ import {
   X
 } from 'lucide-react';
 
-export const NAV_SECTIONS = [
-  {
-    id: 'start',
-    title: 'Start',
-    items: [
-      { id: 'dashboard', path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-      { id: 'plan', path: '/plan', label: 'Personalized Plan', icon: Target },
-    ],
-  },
-  {
-    id: 'markets',
-    title: 'Markets',
-    items: [
-      { id: 'assets', path: '/assets', label: 'Explore Assets', icon: Compass },
-    ],
-  },
-  {
-    id: 'analyse',
-    title: 'Analyse',
-    items: [
-      { id: 'simulator', path: '/simulator', label: 'Portfolio Simulator', icon: Sliders },
-      { id: 'scenarios', path: '/scenarios', label: 'Scenario Comparison', icon: GitCompare },
-      { id: 'risk', path: '/risk', label: 'Risk Analysis', icon: ShieldCheck },
-    ],
-  },
-  {
-    id: 'time',
-    title: 'Time',
-    items: [
-      { id: 'time-roi', path: '/time-roi', label: 'Time ROI', icon: Clock },
-      { id: 'productivity', path: '/productivity', label: 'Productivity', icon: CheckSquare },
-    ],
-  },
-  {
-    id: 'intelligence',
-    title: 'Intelligence',
-    items: [
-      { id: 'ml-insights', path: '/ml-insights', label: 'ML Insights', icon: BrainCircuit, badge: 'ML', isAI: true },
-      { id: 'assistant', path: '/assistant', label: 'AI Assistant', icon: Bot, badge: 'AI', isAI: true },
-    ],
-  },
-  {
-    id: 'learn',
-    title: 'Learn',
-    items: [
-      { id: 'learning', path: '/learning', label: 'Financial Learning', icon: BookOpen },
-    ],
-  },
+export const TOP_NAV_ITEMS = [
+  { id: 'dashboard', path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'plan', path: '/plan', label: 'Personalized Plan', icon: Target },
+  { id: 'assets', path: '/assets', label: 'Explore Assets', icon: Compass },
+  { id: 'simulator', path: '/simulator', label: 'Portfolio Simulator', icon: Sliders },
+  { id: 'scenarios', path: '/scenarios', label: 'Scenario Comparison', icon: GitCompare },
+  { id: 'risk', path: '/risk', label: 'Risk Analysis', icon: ShieldCheck },
+  { id: 'time-roi', path: '/time-roi', label: 'Time ROI', icon: Clock },
+  { id: 'productivity', path: '/productivity', label: 'Productivity', icon: CheckSquare },
+  { id: 'ml-insights', path: '/ml-insights', label: 'ML Insights', icon: BrainCircuit, badge: 'ML', isAI: true },
+  { id: 'assistant', path: '/assistant', label: 'AI Assistant', icon: Bot, badge: 'AI', isAI: true },
+  { id: 'learning', path: '/learning', label: 'Financial Learning', icon: BookOpen },
 ];
 
 export const SETTINGS_ITEM = { id: 'settings', path: '/settings', label: 'Settings', icon: Settings };
 
-export const NAV_ITEMS = [
-  ...NAV_SECTIONS.flatMap((section) => section.items),
-  SETTINGS_ITEM,
-];
+export const NAV_ITEMS = [...TOP_NAV_ITEMS, SETTINGS_ITEM];
 
 export default function Sidebar({
   isPinned,
@@ -307,34 +268,10 @@ export default function Sidebar({
         <div
           data-testid="sidebar-nav-scroll"
           onScroll={hideTooltip}
-          className="flex-1 min-h-0 overflow-y-auto px-2.5 py-1.5 flex flex-col justify-between gap-2"
+          className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 flex flex-col justify-between gap-2"
         >
-          <nav className="space-y-1.5" aria-label="Main navigation">
-            {NAV_SECTIONS.map((section, idx) => (
-              <div key={section.id} data-testid={`sidebar-section-${section.id}`}>
-                <div className="h-4 flex items-center">
-                  {collapsed ? (
-                    idx > 0 && (
-                      <div
-                        data-testid={`sidebar-divider-${section.id}`}
-                        role="separator"
-                        className="w-full mx-2 border-t border-emerald-950/90"
-                      />
-                    )
-                  ) : (
-                    <div
-                      data-testid={`sidebar-heading-${section.id}`}
-                      className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500 select-none truncate"
-                    >
-                      {section.title}
-                    </div>
-                  )}
-                </div>
-                <div className="space-y-0.5">
-                  {section.items.map((item) => renderNavItem(item, collapsed, mobileMode))}
-                </div>
-              </div>
-            ))}
+          <nav className="space-y-1" aria-label="Main navigation">
+            {TOP_NAV_ITEMS.map((item) => renderNavItem(item, collapsed, mobileMode))}
           </nav>
 
           {/* Compact Sandbox Status Card */}
