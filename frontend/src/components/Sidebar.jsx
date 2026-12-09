@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -15,44 +15,146 @@ import {
   Settings,
   TrendingUp,
   Sparkles,
-  PanelLeftClose,
-  PanelLeftOpen,
+  Pin,
+  PinOff,
   X
 } from 'lucide-react';
 
-export const TOP_NAV_ITEMS = [
-  { id: 'dashboard', path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'plan', path: '/plan', label: 'Personalized Plan', icon: Target },
-  { id: 'assets', path: '/assets', label: 'Explore Assets', icon: Compass },
-  { id: 'simulator', path: '/simulator', label: 'Portfolio Simulator', icon: Sliders },
-  { id: 'risk', path: '/risk', label: 'Risk Analysis', icon: ShieldCheck },
-  { id: 'scenarios', path: '/scenarios', label: 'Scenario Comparison', icon: GitCompare },
-  { id: 'time-roi', path: '/time-roi', label: 'Time ROI', icon: Clock },
-  { id: 'productivity', path: '/productivity', label: 'Productivity', icon: CheckSquare },
-  { id: 'ml-insights', path: '/ml-insights', label: 'ML Insights', icon: BrainCircuit, badge: 'ML', isAI: true },
-  { id: 'assistant', path: '/assistant', label: 'AI Assistant', icon: Bot, badge: 'AI', isAI: true },
-  { id: 'learning', path: '/learning', label: 'Financial Learning', icon: BookOpen },
+export const NAV_SECTIONS = [
+  {
+    id: 'start',
+    title: 'Start',
+    items: [
+      { id: 'dashboard', path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'plan', path: '/plan', label: 'Personalized Plan', icon: Target },
+    ],
+  },
+  {
+    id: 'markets',
+    title: 'Markets',
+    items: [
+      { id: 'assets', path: '/assets', label: 'Explore Assets', icon: Compass },
+    ],
+  },
+  {
+    id: 'analyse',
+    title: 'Analyse',
+    items: [
+      { id: 'simulator', path: '/simulator', label: 'Portfolio Simulator', icon: Sliders },
+      { id: 'scenarios', path: '/scenarios', label: 'Scenario Comparison', icon: GitCompare },
+      { id: 'risk', path: '/risk', label: 'Risk Analysis', icon: ShieldCheck },
+    ],
+  },
+  {
+    id: 'time',
+    title: 'Time',
+    items: [
+      { id: 'time-roi', path: '/time-roi', label: 'Time ROI', icon: Clock },
+      { id: 'productivity', path: '/productivity', label: 'Productivity', icon: CheckSquare },
+    ],
+  },
+  {
+    id: 'intelligence',
+    title: 'Intelligence',
+    items: [
+      { id: 'ml-insights', path: '/ml-insights', label: 'ML Insights', icon: BrainCircuit, badge: 'ML', isAI: true },
+      { id: 'assistant', path: '/assistant', label: 'AI Assistant', icon: Bot, badge: 'AI', isAI: true },
+    ],
+  },
+  {
+    id: 'learn',
+    title: 'Learn',
+    items: [
+      { id: 'learning', path: '/learning', label: 'Financial Learning', icon: BookOpen },
+    ],
+  },
 ];
 
 export const SETTINGS_ITEM = { id: 'settings', path: '/settings', label: 'Settings', icon: Settings };
 
-export const NAV_ITEMS = [...TOP_NAV_ITEMS, SETTINGS_ITEM];
+export const NAV_ITEMS = [
+  ...NAV_SECTIONS.flatMap((section) => section.items),
+  SETTINGS_ITEM,
+];
 
 export default function Sidebar({
-  isCollapsed,
-  setIsCollapsed,
+  isPinned,
+  setIsPinned,
+  isTouchOnly = false,
   mobileOpen,
   setMobileOpen
 }) {
+  const [isHovered, setIsHovered] = useState(false);
+  const [hasFocus, setHasFocus] = useState(false);
   const [hoveredTooltip, setHoveredTooltip] = useState(null);
+  const leaveTimerRef = useRef(null);
+  const desktopAsideRef = useRef(null);
+
+  const isExpandedDesktop = Boolean(isPinned || isHovered || hasFocus);
 
   useEffect(() => {
-    if (!isCollapsed) {
+    if (isExpandedDesktop) {
       setHoveredTooltip(null);
     }
-  }, [isCollapsed]);
+  }, [isExpandedDesktop]);
 
-  const showTooltip = (e, item, collapsed) => {
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const onWindowKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [mobileOpen, setMobileOpen]);
+
+  const cancelPendingCollapse = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  const handleMouseEnterZone = () => {
+    cancelPendingCollapse();
+    setIsHovered(true);
+  };
+
+  const handleMouseLeaveZone = () => {
+    cancelPendingCollapse();
+    setHoveredTooltip(null);
+    leaveTimerRef.current = setTimeout(() => {
+      setIsHovered(false);
+    }, 300);
+  };
+
+  const handleSidebarFocus = () => {
+    cancelPendingCollapse();
+    setHasFocus(true);
+  };
+
+  const handleSidebarBlur = (e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) {
+      setHasFocus(false);
+    }
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      cancelPendingCollapse();
+      setIsHovered(false);
+      setHasFocus(false);
+      setHoveredTooltip(null);
+      if (desktopAsideRef.current && desktopAsideRef.current.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+    }
+  };
+
+  useEffect(() => () => cancelPendingCollapse(), []);
+
+  const showCollapsedTooltip = (e, item, collapsed) => {
     if (!collapsed) return;
     const rect = e.currentTarget.getBoundingClientRect();
     setHoveredTooltip({
@@ -65,24 +167,32 @@ export default function Sidebar({
 
   const hideTooltip = () => setHoveredTooltip(null);
 
-  const renderNavLink = (item, collapsed, mobileMode) => {
+  const renderNavItem = (item, collapsed, mobileMode) => {
     const Icon = item.icon;
     return (
       <div
         key={item.id}
         className="relative group"
-        onMouseEnter={(e) => showTooltip(e, item, collapsed)}
+        onMouseEnter={(e) => showCollapsedTooltip(e, item, collapsed)}
         onMouseLeave={hideTooltip}
       >
         <NavLink
           to={item.path}
-          onClick={() => {
+          onClick={(e) => {
             hideTooltip();
-            if (mobileMode) setMobileOpen(false);
+            if (mobileMode) {
+              setMobileOpen(false);
+            } else if (!isPinned) {
+              cancelPendingCollapse();
+              setIsHovered(false);
+              setHasFocus(false);
+              e.currentTarget.blur();
+            }
           }}
           aria-label={item.label}
+          title={collapsed ? item.label : undefined}
           className={({ isActive }) =>
-            `w-full flex items-center ${collapsed ? 'justify-center px-2 py-2.5' : 'justify-between px-3 py-2'} rounded-xl text-sm font-medium transition-colors relative ${
+            `w-full h-[30px] flex items-center ${collapsed ? 'justify-center px-2' : 'justify-between px-3'} rounded-lg text-sm font-medium transition-colors motion-reduce:transition-none relative ${
               isActive
                 ? item.isAI
                   ? 'bg-[#7C3AED]/20 text-violet-300 border border-[#7C3AED]/45 shadow-sm'
@@ -101,9 +211,9 @@ export default function Sidebar({
                   }`}
                 />
               )}
-              <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3 min-w-0'}`}>
+              <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-2.5 min-w-0'}`}>
                 <Icon
-                  className={`w-[18px] h-[18px] shrink-0 ${
+                  className={`w-[17px] h-[17px] shrink-0 ${
                     isActive
                       ? item.isAI
                         ? 'text-violet-400'
@@ -127,11 +237,11 @@ export default function Sidebar({
   };
 
   const renderSidebarContent = (mobileMode = false) => {
-    const collapsed = !mobileMode && isCollapsed;
+    const collapsed = !mobileMode && !isExpandedDesktop;
 
     return (
       <div className="flex flex-col h-full overflow-hidden">
-        {/* Brand Header */}
+        {/* Brand Header + Pin Button near logo */}
         <div
           className={`h-16 shrink-0 flex items-center border-b border-emerald-950 ${
             collapsed ? 'justify-center px-2' : 'justify-between px-4'
@@ -162,7 +272,7 @@ export default function Sidebar({
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-emerald-950 transition-colors"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-emerald-950 transition-colors motion-reduce:transition-none"
               aria-label="Close navigation menu"
             >
               <X className="w-5 h-5" />
@@ -171,74 +281,94 @@ export default function Sidebar({
             !collapsed && (
               <button
                 type="button"
-                onClick={() => setIsCollapsed(true)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-emerald-950/80 transition-colors"
-                title="Collapse sidebar"
-                aria-label="Collapse sidebar"
+                data-testid="sidebar-pin-btn"
+                onClick={(e) => {
+                  setIsPinned(!isPinned);
+                  if (e.detail > 0) {
+                    e.currentTarget.blur();
+                  }
+                }}
+                aria-pressed={isPinned}
+                aria-label={isPinned ? 'Unpin sidebar' : 'Pin sidebar'}
+                title={isPinned ? 'Unpin sidebar (auto-collapse)' : 'Pin sidebar open'}
+                className={`p-1.5 rounded-lg border transition-colors motion-reduce:transition-none shrink-0 ${
+                  isPinned
+                    ? 'bg-[#10B981]/20 text-[#10B981] border-[#10B981]/40'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-emerald-950/80 border-transparent'
+                }`}
               >
-                <PanelLeftClose className="w-4 h-4" />
+                {isPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
               </button>
             )
           )}
         </div>
 
-        {/* Expand button when collapsed */}
-        {collapsed && (
-          <div className="flex justify-center pt-3 pb-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsCollapsed(false)}
-              className="p-2 rounded-xl text-slate-400 hover:text-[#10B981] hover:bg-emerald-950/80 border border-transparent hover:border-emerald-900 transition-all"
-              title="Expand sidebar"
-              aria-label="Expand sidebar"
-            >
-              <PanelLeftOpen className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Scrollable Top Navigation List (only this top section scrolls if taller than viewport) */}
+        {/* Scrollable Top Section (only this region scrolls on short screens; Settings stays pinned at bottom) */}
         <div
           data-testid="sidebar-nav-scroll"
           onScroll={hideTooltip}
-          className="flex-1 min-h-0 overflow-y-auto px-3 py-2 flex flex-col justify-between gap-3"
+          className="flex-1 min-h-0 overflow-y-auto px-2.5 py-1.5 flex flex-col justify-between gap-2"
         >
-          <nav className="space-y-1" aria-label="Main navigation">
-            {TOP_NAV_ITEMS.map((item) => renderNavLink(item, collapsed, mobileMode))}
+          <nav className="space-y-1.5" aria-label="Main navigation">
+            {NAV_SECTIONS.map((section, idx) => (
+              <div key={section.id} data-testid={`sidebar-section-${section.id}`}>
+                <div className="h-4 flex items-center">
+                  {collapsed ? (
+                    idx > 0 && (
+                      <div
+                        data-testid={`sidebar-divider-${section.id}`}
+                        role="separator"
+                        className="w-full mx-2 border-t border-emerald-950/90"
+                      />
+                    )
+                  ) : (
+                    <div
+                      data-testid={`sidebar-heading-${section.id}`}
+                      className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500 select-none truncate"
+                    >
+                      {section.title}
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-0.5">
+                  {section.items.map((item) => renderNavItem(item, collapsed, mobileMode))}
+                </div>
+              </div>
+            ))}
           </nav>
 
           {/* Compact Sandbox Status Card */}
-          {collapsed ? (
-            <div className="pt-2 flex justify-center">
-              <div
-                className="w-9 h-9 rounded-xl bg-[#07110D] border border-emerald-950 flex items-center justify-center"
-                title="Educational Sandbox Active"
-              >
-                <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-pulse motion-reduce:animate-none" />
+          <div className="shrink-0 pt-1">
+            {collapsed ? (
+              <div className="flex justify-center py-1">
+                <div
+                  className="w-8 h-8 rounded-xl bg-[#07110D] border border-emerald-950 flex items-center justify-center"
+                  title="Sandbox Mode Active — Educational simulator, no real trades"
+                >
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-pulse motion-reduce:animate-none" />
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="p-3 rounded-2xl bg-[#07110D]/90 border border-emerald-950 text-xs shrink-0">
-              <div className="flex items-center justify-between text-slate-400 mb-1">
-                <span className="font-semibold text-slate-300">Sandbox Mode</span>
+            ) : (
+              <div
+                className="w-full px-3 py-2 rounded-xl bg-[#07110D]/90 border border-emerald-950 flex items-center justify-between text-xs"
+                title="Educational simulator across 6 asset classes. No real funds or trades."
+              >
+                <span className="font-semibold text-slate-300 text-[11px]">Sandbox Mode</span>
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-[#10B981] font-medium">
                   <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse motion-reduce:animate-none" />
                   Active
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                Educational simulator across 6 asset classes. No real funds or trades.
-              </p>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
-        {/* Bottom-Pinned Settings with Divider Above */}
+        {/* Bottom-Pinned Settings (last item at bottom at every screen height) */}
         <div
           data-testid="sidebar-pinned-settings"
-          className="shrink-0 mt-auto border-t border-emerald-950 p-3 bg-[#0B1914]/95"
+          className="shrink-0 mt-auto border-t border-emerald-950 px-2.5 py-2 bg-[#0B1914]/95"
         >
-          {renderNavLink(SETTINGS_ITEM, collapsed, mobileMode)}
+          {renderNavItem(SETTINGS_ITEM, collapsed, mobileMode)}
         </div>
       </div>
     );
@@ -246,23 +376,43 @@ export default function Sidebar({
 
   return (
     <>
-      {/* Desktop Sticky Left Sidebar (>= 768px / md breakpoint) */}
-      <aside
-        data-testid="desktop-sidebar"
-        data-collapsed={String(isCollapsed)}
-        className={`hidden md:flex flex-col sticky top-0 h-screen max-h-screen overflow-hidden bg-[#0B1914]/95 backdrop-blur-md border-r border-emerald-950 shrink-0 select-none z-30 transition-all duration-200 motion-reduce:transition-none ${
-          isCollapsed ? 'w-[76px]' : 'w-64'
-        }`}
-      >
-        {renderSidebarContent(false)}
-      </aside>
+      {/* 12px left-edge hover strip on desktop (hover-capable >= 768px) */}
+      {!isTouchOnly && (
+        <div
+          data-testid="sidebar-edge-zone"
+          onMouseEnter={handleMouseEnterZone}
+          onMouseLeave={handleMouseLeaveZone}
+          className="hidden md:block fixed inset-y-0 left-0 w-3 z-50"
+          aria-hidden="true"
+        />
+      )}
 
-      {/* Floating Tooltip in Collapsed Desktop Mode (positioned cleanly outside scroll overflow) */}
-      {isCollapsed && hoveredTooltip && (
+      {/* Desktop Hover/Focus/Pin Sidebar: 64px default -> overlays to 256px on hover/focus without pushing main content; shifts main content only when pinned */}
+      {!isTouchOnly && (
+        <aside
+          ref={desktopAsideRef}
+          data-testid="desktop-sidebar"
+          data-expanded={String(isExpandedDesktop)}
+          data-pinned={String(isPinned)}
+          onMouseEnter={handleMouseEnterZone}
+          onMouseLeave={handleMouseLeaveZone}
+          onFocus={handleSidebarFocus}
+          onBlur={handleSidebarBlur}
+          onKeyDown={handleKeyDown}
+          className={`hidden md:flex flex-col fixed inset-y-0 left-0 h-screen max-h-screen overflow-hidden bg-[#0B1914]/95 backdrop-blur-md border-r border-emerald-950 shrink-0 select-none z-40 transition-[width] duration-200 ease-out motion-reduce:transition-none ${
+            isExpandedDesktop ? 'w-64 shadow-2xl shadow-black/60' : 'w-16'
+          }`}
+        >
+          {renderSidebarContent(false)}
+        </aside>
+      )}
+
+      {/* Floating Tooltip ONLY when sidebar is collapsed */}
+      {!isTouchOnly && !isExpandedDesktop && hoveredTooltip && (
         <div
           role="tooltip"
           style={{ top: hoveredTooltip.top }}
-          className="hidden md:flex pointer-events-none fixed left-[82px] -translate-y-1/2 z-50 px-3 py-1.5 rounded-lg bg-[#0B1914] text-slate-100 text-xs font-medium border border-emerald-900 shadow-xl whitespace-nowrap items-center gap-2"
+          className="hidden md:flex pointer-events-none fixed left-[72px] -translate-y-1/2 z-50 px-3 py-1.5 rounded-lg bg-[#0B1914] text-slate-100 text-xs font-medium border border-emerald-900 shadow-xl whitespace-nowrap items-center gap-2"
         >
           <span>{hoveredTooltip.label}</span>
           {hoveredTooltip.badge && (
@@ -273,9 +423,9 @@ export default function Sidebar({
         </div>
       )}
 
-      {/* Mobile Slide-Out Drawer (< 768px) */}
+      {/* Mobile & Touch-Only (<768px or hover:none) Slide-Out Drawer */}
       <div
-        className={`fixed inset-0 z-50 md:hidden transition-opacity duration-200 motion-reduce:transition-none ${
+        className={`fixed inset-0 z-50 ${isTouchOnly ? 'block' : 'md:hidden'} transition-opacity duration-200 motion-reduce:transition-none ${
           mobileOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       >
