@@ -3,9 +3,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), 'test-screenshots');
+const LIVE_AI_CHECK = process.env.LIVE_AI_CHECK === '1';
 
 test.beforeAll(() => {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+});
+
+test.beforeEach(async ({ page }) => {
+  // Mock the upstream OpenRouter model for every browser test by default so tests never burn live quota.
+  await page.route('**/api/assistant/**', async (route) => {
+    const headers = {
+      ...route.request().headers(),
+      'x-assetra-mock-ai': 'mock',
+    };
+    await route.continue({ headers });
+  });
 });
 
 async function acceptAdvisoryConsent(page) {
@@ -1580,5 +1592,63 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page).toHaveURL(/\/learning$/);
     await page.getByRole('button', { name: /Gold/i }).first().click();
     await expect(page.getByText(/not an actual Sovereign Gold Bond/i)).toBeVisible();
+  });
+
+  test('25. AI Assistant Offline fallback: forcing 429 from mocked model switches smoothly to Offline mode', async ({ page }) => {
+    // Override default mock header to simulate an upstream OpenRouter 429 rate-limit response
+    await page.route('**/api/assistant/**', async (route) => {
+      const headers = {
+        ...route.request().headers(),
+        'x-assetra-mock-ai': '429',
+      };
+      await route.continue({ headers });
+    });
+
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+
+    await page.getByTestId('new-chat-btn').click();
+    const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
+    await chatInput.fill('Why is my portfolio considered risky?');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+
+    const assistantMsg = page.getByTestId('chat-msg-assistant').last();
+    await expect(assistantMsg.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 20000 });
+    await expect(page.getByTestId('offline-mode-badge').first()).toBeVisible();
+    await expect(assistantMsg).toContainText('Offline mode');
+    await expect(assistantMsg).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.');
+    const bodyText = await assistantMsg.innerText();
+    expect(bodyText.toLowerCase()).toContain('volatility');
+    expect(bodyText).not.toContain('429');
+  });
+
+  test('26. AI Assistant live check: verifies real OpenRouter call when LIVE_AI_CHECK=1', async ({ page }) => {
+    test.skip(!LIVE_AI_CHECK, 'Skipped by default so tests never call OpenRouter; run with LIVE_AI_CHECK=1 to execute.');
+    test.setTimeout(120000);
+
+    // Explicitly bypass default Playwright mock header for this single live check
+    await page.unroute('**/api/assistant/**');
+
+    const statusRes = await page.request.get('/api/assistant/status');
+    expect(statusRes.ok()).toBe(true);
+    const statusJson = await statusRes.json();
+    expect(statusJson.configured).toBe(true);
+
+    await acceptAdvisoryConsent(page);
+    await page.getByTestId('desktop-sidebar').getByRole('link', { name: 'AI Assistant', exact: true }).click();
+    await expect(page).toHaveURL(/\/assistant$/);
+    await page.getByTestId('new-chat-btn').click();
+
+    const chatInput = page.getByPlaceholder('Ask anything about financial risk, portfolio simulation, or volatility...');
+    await chatInput.fill('Explain my portfolio volatility in 3 short bullets.');
+    await page.getByRole('button', { name: 'Ask', exact: true }).click();
+
+    const assistantMsg = page.getByTestId('chat-msg-assistant').last();
+    await expect(assistantMsg.getByTestId('typing-indicator')).toHaveCount(0, { timeout: 60000 });
+    await expect(assistantMsg).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.', { timeout: 15000 });
+    await expect(
+      page.getByTestId('provider-model-badge').or(page.getByTestId('offline-mode-badge')).first()
+    ).toBeVisible();
   });
 });

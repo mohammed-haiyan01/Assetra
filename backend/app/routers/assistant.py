@@ -18,6 +18,7 @@ from ..services import ai_advisor
 from ..services.ai_advisor import (
     MAX_HISTORY_MESSAGES,
     MAX_MESSAGE_LENGTH,
+    MOCK_OPENROUTER_MODEL,
     REQUIRED_CLOSING,
     answer_financial_query,
     check_rate_limit,
@@ -27,6 +28,19 @@ from ..services.time_roi_engine import compute_time_roi_dashboard
 from .simulations import format_simulation_response
 
 router = APIRouter(prefix="/api/assistant", tags=["AI Financial Assistant"])
+
+_LOCAL_TEST_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _resolve_local_mock_ai_mode(request: Request) -> Optional[str]:
+    """Honor deterministic test-mock AI headers only for local loopback / testclient requests."""
+    client_host = request.client.host if request.client else ""
+    if client_host not in _LOCAL_TEST_HOSTS:
+        return None
+    mode = (request.headers.get("x-assetra-mock-ai") or "").strip().lower()
+    if mode in {"mock", "429"}:
+        return mode
+    return None
 
 
 def _safe_json_list(raw: Optional[str]) -> List[str]:
@@ -48,7 +62,7 @@ def _format_conversation_detail(conv: AIConversation) -> AIConversationDetail:
             content=m.content,
             mode=m.mode or "offline",
             provider="OpenRouter" if (m.mode == "openrouter") else "offline",
-            model=configured_model if (m.mode == "openrouter") else None,
+            model=(configured_model or MOCK_OPENROUTER_MODEL) if (m.mode == "openrouter") else None,
             concepts=_safe_json_list(m.concepts_json),
             followups=_safe_json_list(m.followups_json),
             created_at=m.created_at,
@@ -219,9 +233,20 @@ def _save_assistant_message(
 
 
 @router.get("/status")
-def assistant_status():
+def assistant_status(request: Request):
+    mock_mode = _resolve_local_mock_ai_mode(request)
     has_key = bool(ai_advisor.get_openrouter_api_key())
     model_name = ai_advisor.get_openrouter_model()
+    if mock_mode in {"mock", "429"}:
+        eff_model = model_name or MOCK_OPENROUTER_MODEL
+        return {
+            "provider": "OpenRouter",
+            "model": eff_model,
+            "configured": True,
+            "openrouter_key_present": has_key,
+            "openrouter_model": eff_model,
+            "fallback_hint": f"Mocked OpenRouter active ({eff_model}) for automated browser verification.",
+        }
     configured = bool(has_key and model_name)
     return {
         "provider": "OpenRouter" if configured else "offline",
@@ -303,6 +328,7 @@ def delete_conversation(conversation_id: int, db: Session = Depends(get_db)):
 async def chat_with_assistant(
     request: Request, payload: AIChatRequest, db: Session = Depends(get_db)
 ):
+    mock_mode = _resolve_local_mock_ai_mode(request)
     question, conv_id, history, portfolio_ctx, time_roi_ctx, asset_catalog = _prepare_turn(
         request, payload, db
     )
@@ -314,6 +340,7 @@ async def chat_with_assistant(
         time_roi_ctx=time_roi_ctx,
         history=history,
         asset_catalog=asset_catalog,
+        mock_mode=mock_mode,
     )
     answer = result.get("answer", "")
     mode = result.get("mode", "offline")
@@ -340,6 +367,7 @@ async def chat_with_assistant(
 async def stream_chat_with_assistant(
     request: Request, payload: AIChatRequest, db: Session = Depends(get_db)
 ):
+    mock_mode = _resolve_local_mock_ai_mode(request)
     question, conv_id, history, portfolio_ctx, time_roi_ctx, asset_catalog = _prepare_turn(
         request, payload, db
     )
@@ -362,6 +390,7 @@ async def stream_chat_with_assistant(
                 time_roi_ctx=time_roi_ctx,
                 history=history,
                 asset_catalog=asset_catalog,
+                mock_mode=mock_mode,
             ):
                 ev_type = ev.get("type")
                 if ev_type == "meta":

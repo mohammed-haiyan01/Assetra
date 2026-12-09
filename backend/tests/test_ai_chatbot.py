@@ -491,3 +491,56 @@ def test_10_grounding_gold_sgb_historical_cagr_concise_and_dashboard_parity(monk
     assert "sovereign gold bond" not in detail_ans.lower()
     assert "expected cagr" not in detail_ans.lower()
     _req("DELETE", f"/api/assistant/conversations/{cid}")
+
+
+def test_11_local_mock_ai_header_never_calls_openrouter_and_429_triggers_offline(monkeypatch):
+    """Verify x-assetra-mock-ai skips OpenRouter entirely and 429 forces Offline mode fallback."""
+    _patch_openrouter(monkeypatch, key="live-key-must-not-be-called", model="openai/gpt-4o-mini")
+
+    async def _fail_if_called(*args, **kwargs):
+        raise AssertionError("OpenRouter HTTP client must never be called when mock header is active")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fail_if_called)
+    monkeypatch.setattr(httpx.AsyncClient, "stream", _fail_if_called)
+
+    # 1. Status with mock header reports configured OpenRouter
+    st_mock = _req("GET", "/api/assistant/status", headers={"x-assetra-mock-ai": "mock"})
+    assert st_mock.status_code == 200
+    assert st_mock.json()["provider"] == "OpenRouter"
+    assert st_mock.json()["configured"] is True
+
+    # 2. Chat & stream with mock header return fixed fake OpenRouter responses without calling httpx
+    chat_mock = _req(
+        "POST",
+        "/api/assistant/chat",
+        headers={"x-assetra-mock-ai": "mock"},
+        json={"question": "Explain GOLD_SGB and my portfolio performance"},
+    )
+    assert chat_mock.status_code == 200
+    cm = chat_mock.json()
+    assert cm["mode"] == "openrouter"
+    assert cm["provider"] == "OpenRouter"
+    assert "Gold 24K (benchmark), derived from COMEX gold futures × USD/INR" in cm["answer"]
+    assert cm["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
+    _req("DELETE", f"/api/assistant/conversations/{cm['conversation_id']}")
+
+    # 3. Forcing 429 from mocked model cleanly triggers Offline mode fallback on stream
+    stream_429 = _req(
+        "POST",
+        "/api/assistant/stream",
+        headers={"x-assetra-mock-ai": "429"},
+        json={"question": "Why is my portfolio considered risky?"},
+    )
+    assert stream_429.status_code == 200
+    events = [
+        json.loads(line[5:].strip())
+        for line in stream_429.text.splitlines()
+        if line.startswith("data:")
+    ]
+    done_ev = [e for e in events if e.get("type") == "done"][-1]
+    assert done_ev["mode"] == "offline"
+    assert done_ev["provider"] == "offline"
+    assert done_ev["model"] is None
+    assert "429" not in done_ev["answer"]
+    assert done_ev["answer"].endswith(ai_advisor.REQUIRED_CLOSING)
+    _req("DELETE", f"/api/assistant/conversations/{done_ev['conversation_id']}")
