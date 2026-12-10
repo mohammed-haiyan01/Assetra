@@ -82,7 +82,7 @@ export default function SettingsView({
     setRefreshMsg('');
     try {
       const res = await api.refreshMarketData();
-      setRefreshMsg(`Market sync complete: ${res.real_count} live series, ${res.synthetic_count} synthetic demo series.`);
+      setRefreshMsg(`Market sync complete: ${res.real_count} real historical series, ${res.synthetic_count} synthetic demo series.`);
       if (onRefreshData) await onRefreshData();
       await loadProviders();
     } catch (err) {

@@ -859,7 +859,7 @@ export default function PortfolioSimulatorView({
               </span>
               <div className="h-44 w-full bg-slate-950/50 p-2 rounded-xl border border-slate-800">
                 {simulationResult?.backtest_series && simulationResult.backtest_series.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height="100%" debounce={120}>
                     <AreaChart data={simulationResult.backtest_series}>
                       <defs>
                         <linearGradient id="simBackGrad" x1="0" y1="0" x2="0" y2="1">

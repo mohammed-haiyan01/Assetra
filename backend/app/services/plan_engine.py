@@ -6,7 +6,6 @@ Reuses:
 - ml_engine.run_asset_risk_clustering (K-Means Lower/Moderate/Higher risk tiers)
 - quant_engine.compute_portfolio_simulation & compute_units_and_residual
 - risk.get_asset_prices_data (multi-calendar LOCF + USD/INR alignment)
-- Optionally ai_advisor Gemini API key ONLY for clear rephrasing of already-computed reasons
 """
 
 from __future__ import annotations
@@ -361,46 +360,6 @@ def _compute_risk_score(ann_vol: float, max_dd: float, crypto_weight: float) -> 
     return int(max(5, min(99, round(raw))))
 
 
-def _maybe_rephrase_reason_with_llm(base_reason: str, symbol: str, key_numbers: List[str]) -> str:
-    """
-    Rephrases an already grounded numeric reason ONLY when GEMINI_API_KEY is set and valid.
-    Verifies every key metric number remains present; silently falls back on any failure.
-    """
-    try:
-        from .ai_advisor import get_gemini_api_key
-
-        api_key = get_gemini_api_key()
-        if not api_key:
-            return base_reason
-
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=api_key)
-        prompt = (
-            f"Rephrase this 1-sentence educational portfolio rationale for {symbol} clearly in neutral language. "
-            "Keep EVERY exact number, percentage, day count, and source name intact. "
-            "Never add new numbers, prices, guarantees, or buy/sell commands. Use 'you may want to consider'.\n\n"
-            f"Text: {base_reason}"
-        )
-        resp = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.2, max_output_tokens=160),
-        )
-        text = (resp.text or "").strip()
-        if not text:
-            return base_reason
-        lowered = text.lower()
-        if any(bad in lowered for bad in ("buy ", "sell ", "maximum profit", "expected profit", "guaranteed")):
-            return base_reason
-        if all(num in text for num in key_numbers):
-            return text
-    except Exception:
-        pass
-    return base_reason
-
-
 def _build_plan_payload(
     amount_inr: float,
     risk_level: str,
@@ -511,9 +470,6 @@ def _build_plan_payload(
         )
         if not asset.allow_fractional and units_val == 0 and cash_res > 0:
             reason += f" Because {sym} requires whole shares (₹{price_in_inr:,.2f}/share), ₹{cash_res:,.2f} remains as uninvested leftover cash."
-
-        if use_llm_rephrase:
-            reason = _maybe_rephrase_reason_with_llm(reason, sym, [vol_str, mdd_str, corr_str, days_str])
 
         holdings.append(
             {

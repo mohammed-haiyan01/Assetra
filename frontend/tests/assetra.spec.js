@@ -45,6 +45,8 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
 
     await expect(page.getByRole('button', { name: 'Open Simulator' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Ask AI/i })).toBeVisible();
+    await expect(page.locator('header').getByTestId('data-source-badge-real')).toHaveText('Real data');
+    await expect(page.getByText('Live Data', { exact: true })).toHaveCount(0);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-dashboard-theme.png'), fullPage: false });
 
     await page.getByRole('button', { name: /Sign In/i }).click();
@@ -60,16 +62,18 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(page.getByRole('button', { name: /Playwright Analyst/i })).toBeVisible();
   });
 
-  test('2. Hover/Pin/Keyboard grouped desktop sidebar: icon-only default, overlay hover, flicker-free close, pin persistence, bottom Settings & all routes', async ({ page }) => {
+  test('2. Push desktop sidebar: smooth lockstep shift/shrink, chart debounce readiness, hysteresis, pin persistence, bottom Settings & all routes', async ({ page }) => {
+    test.setTimeout(120000);
     await page.setViewportSize({ width: 1280, height: 720 });
     await acceptAdvisoryConsent(page);
 
     const desktopSidebar = page.getByTestId('desktop-sidebar');
+    const mainShell = page.getByTestId('main-content-shell');
     const mainContent = page.locator('main');
     await expect(desktopSidebar).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Balanced Starter Portfolio' })).toBeVisible();
 
-    // 1. Default state: icon-only (~64px wide), flat list with no section headings or collapsed dividers, tooltip active, active highlighted + aria-current, Settings last at bottom
+    // 1. Default state: icon-only (~64px wide), content starts at ~64px, zero horizontal overflow
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false');
     await expect(desktopSidebar).toHaveAttribute('data-pinned', 'false');
     await expect(desktopSidebar.getByTestId('sidebar-active-indicator-dashboard')).toBeVisible();
@@ -84,6 +88,44 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     expect(collapsedBox.width).toBeGreaterThanOrEqual(56);
     expect(collapsedBox.width).toBeLessThanOrEqual(72);
 
+    // Restored spacing fits all 11 nav links + Sandbox card without scrolling at 1280x720
+    const initialScrollMetrics = await desktopSidebar.getByTestId('sidebar-nav-scroll').evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight
+    }));
+    expect(initialScrollMetrics.scrollHeight).toBeLessThanOrEqual(initialScrollMetrics.clientHeight);
+
+    // Check sidebar & main push transitions (~250ms cubic-bezier, never "all")
+    const transitionSpecs = await page.evaluate(() => {
+      const asideEl = document.querySelector('[data-testid="desktop-sidebar"]');
+      const shellEl = document.querySelector('[data-testid="main-content-shell"]');
+      const firstItem = asideEl.querySelector('nav a');
+      const asideStyle = getComputedStyle(asideEl);
+      const shellStyle = getComputedStyle(shellEl);
+      const itemStyle = getComputedStyle(firstItem);
+      const labelStyle = getComputedStyle(firstItem.querySelector('.assetra-sidebar-label'));
+      return {
+        asideProp: asideStyle.transitionProperty,
+        asideDur: asideStyle.transitionDuration,
+        shellProp: shellStyle.transitionProperty,
+        shellDur: shellStyle.transitionDuration,
+        itemDur: itemStyle.transitionDuration,
+        labelWhiteSpace: labelStyle.whiteSpace,
+        labelOverflow: labelStyle.overflow,
+        hasHScroll: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    expect(transitionSpecs.asideProp).toBe('width');
+    expect(transitionSpecs.asideProp).not.toBe('all');
+    expect(transitionSpecs.asideDur).toBe('0.25s');
+    expect(transitionSpecs.shellProp).toBe('margin-left, width');
+    expect(transitionSpecs.shellProp).not.toBe('all');
+    expect(transitionSpecs.shellDur).toBe('0.25s');
+    expect(transitionSpecs.itemDur).toContain('0.15s');
+    expect(transitionSpecs.labelWhiteSpace).toBe('nowrap');
+    expect(transitionSpecs.labelOverflow).toBe('hidden');
+    expect(transitionSpecs.hasHScroll).toBe(false);
+
     await expect(desktopSidebar.locator('a').last()).toHaveAttribute('aria-label', 'Settings');
     const pinnedSettingsDefault = await desktopSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
     expect(pinnedSettingsDefault.y + pinnedSettingsDefault.height).toBeGreaterThanOrEqual(640);
@@ -91,14 +133,80 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
 
     const mainBoxBefore = await mainContent.boundingBox();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-sidebar-collapsed.png'), fullPage: false });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-dashboard-collapsed.png'), fullPage: false });
 
-    // 2. Left 12px edge strip / sidebar hover expands smoothly (~200ms) and OVERLAYS without pushing/resizing main content
+    // 1b. Hysteresis check: brief <90ms edge pass does NOT make the page breathe/expand
+    await page.mouse.move(6, 280);
+    await page.waitForTimeout(30);
+    await page.mouse.move(750, 350);
+    await page.waitForTimeout(160);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false');
+    const mainAfterBriefPass = await mainContent.boundingBox();
+    expect(Math.abs(mainAfterBriefPass.x - mainBoxBefore.x)).toBeLessThanOrEqual(1);
+
+    // 2. Hover pushes main content smoothly in lockstep: intermediate state is gradual for BOTH sidebar and main content
     await page.mouse.move(6, 280);
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+
+    let observedMidSidebar = null;
+    let observedMidMainX = null;
+    for (let i = 0; i < 30; i += 1) {
+      const sBox = await desktopSidebar.boundingBox();
+      const mBox = await mainContent.boundingBox();
+      const hScroll = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      expect(hScroll).toBe(false);
+      if (
+        sBox &&
+        mBox &&
+        sBox.width > 74 &&
+        sBox.width < 246 &&
+        mBox.x > mainBoxBefore.x + 8 &&
+        mBox.x < mainBoxBefore.x + 184
+      ) {
+        observedMidSidebar = sBox.width;
+        observedMidMainX = mBox.x;
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-dashboard-mid-animation.png'), fullPage: false });
+        break;
+      }
+      await page.waitForTimeout(16);
+    }
+    expect(observedMidSidebar).not.toBeNull();
+    expect(observedMidMainX).not.toBeNull();
+
     await expect(async () => {
-      expect((await desktopSidebar.boundingBox()).width).toBeGreaterThanOrEqual(240);
+      const sBox = await desktopSidebar.boundingBox();
+      const mBox = await mainContent.boundingBox();
+      expect(sBox.width).toBeGreaterThanOrEqual(248);
+      expect(mBox.x).toBeGreaterThanOrEqual(mainBoxBefore.x + 188);
     }).toPass({ timeout: 2000 });
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(200);
+
+    const expandedSidebarBox = await desktopSidebar.boundingBox();
+    const sidebarDelta = expandedSidebarBox.width - collapsedBox.width;
+    const mainBoxDuringHover = await mainContent.boundingBox();
+    expect(Math.abs((mainBoxDuringHover.x - mainBoxBefore.x) - sidebarDelta)).toBeLessThanOrEqual(3);
+    expect(Math.abs((mainBoxBefore.width - mainBoxDuringHover.width) - sidebarDelta)).toBeLessThanOrEqual(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // Labels fit cleanly without wrapping or horizontal clipping
+    const labelMetrics = await desktopSidebar.evaluate((asideEl) => {
+      const links = Array.from(asideEl.querySelectorAll('a'));
+      return links.map((a) => {
+        const label = a.querySelector('.assetra-sidebar-label');
+        const cs = getComputedStyle(label);
+        return {
+          text: label.textContent.trim(),
+          lineHeight: parseFloat(cs.lineHeight),
+          height: label.getBoundingClientRect().height,
+          scrollWidth: label.scrollWidth,
+          clientWidth: label.clientWidth,
+        };
+      });
+    });
+    for (const m of labelMetrics) {
+      expect(m.height).toBeLessThanOrEqual(m.lineHeight + 4);
+      expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth + 1);
+    }
 
     await expect(desktopSidebar.locator('[data-testid^="sidebar-heading-"]')).toHaveCount(0);
     await expect(desktopSidebar.locator('[data-testid^="sidebar-divider-"]')).toHaveCount(0);
@@ -121,27 +229,94 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     ]);
     await expect(dashLink).not.toHaveAttribute('title');
     await expect(desktopSidebar.getByTestId('sidebar-active-indicator-dashboard')).toBeVisible();
-
-    const mainBoxDuringHover = await mainContent.boundingBox();
-    expect(Math.abs(mainBoxDuringHover.x - mainBoxBefore.x)).toBeLessThanOrEqual(2);
-    expect(Math.abs(mainBoxDuringHover.width - mainBoxBefore.width)).toBeLessThanOrEqual(2);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04b-sidebar-hovered.png'), fullPage: false });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-dashboard-expanded.png'), fullPage: false });
 
-    // 3. Leaving cancels collapse if cursor returns within ~300ms (no flicker), then collapses smoothly after leaving
+    // 3. Returning within close delay cancels collapse; leaving returns BOTH sidebar and main content to exact collapsed positions
     await page.mouse.move(750, 350);
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(100);
     await page.mouse.move(100, 280);
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
-    await page.waitForTimeout(280);
+    await page.waitForTimeout(300);
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    expect((await desktopSidebar.boundingBox()).width).toBeGreaterThanOrEqual(248);
 
     await page.mouse.move(750, 350);
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 2000 });
     await expect(async () => {
-      expect((await desktopSidebar.boundingBox()).width).toBeLessThanOrEqual(72);
+      const sBox = await desktopSidebar.boundingBox();
+      const mBox = await mainContent.boundingBox();
+      expect(sBox.width).toBeLessThanOrEqual(72);
+      expect(Math.abs(mBox.x - mainBoxBefore.x)).toBeLessThanOrEqual(2);
+      expect(Math.abs(mBox.width - mainBoxBefore.width)).toBeLessThanOrEqual(2);
     }).toPass({ timeout: 2000 });
 
-    // 4. Pin button near logo keeps sidebar open, shifts main content, works at 1920x1080 & 1280x720, and survives reload
+    // Quick in/out hover ends cleanly in collapsed state (never stuck half-open)
+    await page.mouse.move(6, 280);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    await page.waitForTimeout(45);
+    await page.mouse.move(750, 350);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 2000 });
+    await expect(async () => {
+      expect((await desktopSidebar.boundingBox()).width).toBeLessThanOrEqual(72);
+      expect(Math.abs((await mainContent.boundingBox()).x - mainBoxBefore.x)).toBeLessThanOrEqual(2);
+    }).toPass({ timeout: 2000 });
+
+    // Check push + no horizontal scroll at 1366x768 & 1920x1080 as well
+    for (const vp of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+      await page.setViewportSize(vp);
+      let vpRestSide = await desktopSidebar.boundingBox();
+      let vpRestMain = await mainContent.boundingBox();
+      await expect(async () => {
+        vpRestSide = await desktopSidebar.boundingBox();
+        vpRestMain = await mainContent.boundingBox();
+        expect(vpRestSide.width).toBeLessThanOrEqual(72);
+        expect(Math.abs((vpRestMain.x + vpRestMain.width) - vp.width)).toBeLessThanOrEqual(8);
+      }).toPass({ timeout: 2000 });
+      await page.waitForTimeout(100);
+      vpRestSide = await desktopSidebar.boundingBox();
+      vpRestMain = await mainContent.boundingBox();
+      await page.mouse.move(6, 280);
+      await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+      await expect(async () => {
+        const expSide = await desktopSidebar.boundingBox();
+        const expMain = await mainContent.boundingBox();
+        const delta = expSide.width - vpRestSide.width;
+        expect(expSide.width).toBeGreaterThanOrEqual(248);
+        expect(Math.abs((expMain.x - vpRestMain.x) - delta)).toBeLessThanOrEqual(3);
+        expect(Math.abs((vpRestMain.width - expMain.width) - delta)).toBeLessThanOrEqual(3);
+      }).toPass({ timeout: 2000 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      const settingsBox = await desktopSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
+      expect(settingsBox.y + settingsBox.height).toBeGreaterThanOrEqual(vp.height - 80);
+      expect(settingsBox.y + settingsBox.height).toBeLessThanOrEqual(vp.height);
+      await page.mouse.move(vp.width - 100, 350);
+      await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 2000 });
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(async () => {
+      expect(Math.abs((await mainContent.boundingBox()).x - mainBoxBefore.x)).toBeLessThanOrEqual(2);
+    }).toPass({ timeout: 2000 });
+
+    // prefers-reduced-motion: reduce jumps cleanly with zero transition duration
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const reducedTransition = await page.evaluate(() => ({
+      asideProp: getComputedStyle(document.querySelector('[data-testid="desktop-sidebar"]')).transitionProperty,
+      asideDur: getComputedStyle(document.querySelector('[data-testid="desktop-sidebar"]')).transitionDuration,
+      shellProp: getComputedStyle(document.querySelector('[data-testid="main-content-shell"]')).transitionProperty,
+      shellDur: getComputedStyle(document.querySelector('[data-testid="main-content-shell"]')).transitionDuration,
+    }));
+    expect(reducedTransition.asideProp === 'none' || reducedTransition.asideDur === '0s').toBe(true);
+    expect(reducedTransition.shellProp === 'none' || reducedTransition.shellDur === '0s').toBe(true);
+    await page.mouse.move(6, 280);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    expect((await desktopSidebar.boundingBox()).width).toBeGreaterThanOrEqual(248);
+    expect((await mainContent.boundingBox()).x).toBeGreaterThanOrEqual(mainBoxBefore.x + 188);
+    await page.mouse.move(750, 350);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 2000 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+    // 4. Pin button keeps sidebar open & content shifted after mouse leaves and across reload
     await desktopSidebar.hover();
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
     await desktopSidebar.getByTestId('sidebar-pin-btn').click();
@@ -152,29 +327,66 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
     await expect(async () => {
       const mainBoxPinned = await mainContent.boundingBox();
-      expect(mainBoxPinned.x).toBeGreaterThan(mainBoxBefore.x);
-      expect(mainBoxPinned.width).toBeLessThan(mainBoxBefore.width);
+      expect(Math.abs((mainBoxPinned.x - mainBoxBefore.x) - sidebarDelta)).toBeLessThanOrEqual(3);
+      expect(Math.abs((mainBoxBefore.width - mainBoxPinned.width) - sidebarDelta)).toBeLessThanOrEqual(3);
     }).toPass({ timeout: 2000 });
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04c-sidebar-pinned.png'), fullPage: false });
-
-    // Check 1920x1080 height keeps Settings last and at bottom
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await expect(async () => {
-      const wideSettings = await desktopSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
-      expect(wideSettings.y + wideSettings.height).toBeGreaterThanOrEqual(1000);
-      expect(wideSettings.y + wideSettings.height).toBeLessThanOrEqual(1080);
-    }).toPass();
-    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-dashboard-pinned.png'), fullPage: false });
 
     await page.reload();
     await expect(desktopSidebar).toHaveAttribute('data-pinned', 'true');
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    await expect(async () => {
+      const mainReloadPinned = await mainContent.boundingBox();
+      expect(mainReloadPinned.x).toBeGreaterThanOrEqual(mainBoxBefore.x + 188);
+    }).toPass({ timeout: 2000 });
 
-    // Unpin so remaining checks verify unpinned keyboard/route behavior
+    // Personalized Plan page screenshots: pinned, collapsed, mid-animation, expanded + zero horizontal scroll
+    await desktopSidebar.getByRole('link', { name: 'Personalized Plan', exact: true }).click();
+    await expect(page).toHaveURL(/\/plan$/);
+    await expect(page.locator('header h1')).toHaveText('Personalized Educational Plan');
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-plan-pinned.png'), fullPage: false });
+
+    // Unpin on Personalized Plan -> collapse cleanly to 64px & save collapsed, mid, expanded
     await desktopSidebar.getByTestId('sidebar-pin-btn').click();
     await expect(desktopSidebar).toHaveAttribute('data-pinned', 'false');
     await page.mouse.move(750, 350);
     await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 2000 });
+    await expect(async () => {
+      expect(Math.abs((await mainContent.boundingBox()).x - mainBoxBefore.x)).toBeLessThanOrEqual(2);
+    }).toPass({ timeout: 2000 });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-plan-collapsed.png'), fullPage: false });
+
+    await page.mouse.move(6, 280);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'true');
+    for (let i = 0; i < 30; i += 1) {
+      const sBox = await desktopSidebar.boundingBox();
+      const mBox = await mainContent.boundingBox();
+      if (sBox && mBox && sBox.width > 74 && sBox.width < 246) {
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-plan-mid-animation.png'), fullPage: false });
+        break;
+      }
+      await page.waitForTimeout(16);
+    }
+    await expect(async () => {
+      expect((await desktopSidebar.boundingBox()).width).toBeGreaterThanOrEqual(248);
+      expect((await mainContent.boundingBox()).x).toBeGreaterThanOrEqual(mainBoxBefore.x + 188);
+    }).toPass({ timeout: 2000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'push-plan-expanded.png'), fullPage: false });
+
+    await page.mouse.move(750, 350);
+    await expect(desktopSidebar).toHaveAttribute('data-expanded', 'false', { timeout: 2000 });
+
+    // Return to Dashboard via sidebar for focus & route loop checks
+    await desktopSidebar.getByRole('link', { name: 'Dashboard', exact: true }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+
+    // Confirm shell wrapper stayed aligned
+    await expect(mainShell).toBeVisible();
 
     // 5. Keyboard focus expands sidebar; Escape or blur collapses it
     await desktopSidebar.locator('nav a').first().focus();
@@ -423,6 +635,9 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
 
     await expect(page.getByTestId('desktop-sidebar')).toBeHidden();
 
+    const mobileMain = page.locator('main');
+    const mobileMainBefore = await mobileMain.boundingBox();
+
     const hamburger = page.getByRole('button', { name: 'Open navigation menu' });
     await expect(hamburger).toBeVisible();
     await hamburger.click();
@@ -434,11 +649,17 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
       expect(box).not.toBeNull();
       expect(Math.round(box.x)).toBe(0);
     }).toPass({ timeout: 2000 });
+    const mobileMainDuring = await mobileMain.boundingBox();
+    expect(Math.abs(mobileMainDuring.x - mobileMainBefore.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(mobileMainDuring.width - mobileMainBefore.width)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await expect(mobileSidebar.locator('a').last()).toHaveAttribute('aria-label', 'Settings');
     const mobileSettingsBox = await mobileSidebar.getByTestId('sidebar-pinned-settings').boundingBox();
     expect(mobileSettingsBox.y + mobileSettingsBox.height).toBeGreaterThanOrEqual(760);
     expect(mobileSettingsBox.y + mobileSettingsBox.height).toBeLessThanOrEqual(844);
+    await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '11-mobile-drawer.png'), fullPage: false });
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'after-sidebar-mobile.png'), fullPage: false });
 
     // Escape closes mobile drawer
     await page.keyboard.press('Escape');
@@ -1675,12 +1896,18 @@ test.describe('Assetra Full Multi-Asset, Time ROI, Productivity & UI E2E Suite',
     await expect(bubble).toContainText(/Want the detailed version\?/i, { timeout: 10000 });
     await expect(bubble).toContainText('Assetra provides educational and simulated insights, not guaranteed investment advice.');
 
+    const escNum = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const numMetricRe = (v, suffix = '') =>
+      Number.isInteger(Number(v))
+        ? new RegExp(`${escNum(v)}(?:\\.0+)?${escNum(suffix)}`)
+        : new RegExp(`${escNum(v)}${escNum(suffix)}`);
+
     const text = await bubble.innerText();
     expect(text).toContain('Gold 24K (benchmark), derived from COMEX gold futures × USD/INR');
     expect(text.toLowerCase()).toContain('historical cagr (past data)');
-    expect(text).toContain(`${m.expected_cagr}%`);
-    expect(text).toContain(`${m.annualized_volatility}%`);
-    expect(text).toContain(`${m.sharpe_ratio}`);
+    expect(text).toMatch(numMetricRe(m.expected_cagr, '%'));
+    expect(text).toMatch(numMetricRe(m.annualized_volatility, '%'));
+    expect(text).toMatch(numMetricRe(m.sharpe_ratio));
     expect(text.toLowerCase()).not.toContain('sovereign gold bond');
     expect(text.toLowerCase()).not.toContain('lock-in');
     expect(text.toLowerCase()).not.toContain('expected cagr');

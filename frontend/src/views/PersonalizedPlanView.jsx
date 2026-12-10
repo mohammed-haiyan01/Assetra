@@ -877,7 +877,7 @@ export default function PersonalizedPlanView({
 
               <div className="flex items-center gap-2.5">
                 <div className="h-20 w-20 shrink-0">
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height="100%" debounce={120}>
                     <PieChart>
                       <Pie
                         data={donutData}
@@ -1265,7 +1265,7 @@ export default function PersonalizedPlanView({
             </div>
 
             <div className="h-44 w-full">
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" debounce={120}>
                 <AreaChart data={activePlan.backtest_series || []}>
                   <defs>
                     <linearGradient id="planBackGrad" x1="0" y1="0" x2="0" y2="1">

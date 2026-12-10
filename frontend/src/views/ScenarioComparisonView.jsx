@@ -390,7 +390,7 @@ export default function ScenarioComparisonView({ allAssets, onAskAI }) {
             </div>
 
             <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" debounce={120}>
                 <LineChart data={comparisonResult.performance_overlay || []}>
                   <XAxis dataKey="date" stroke="#475569" fontSize={11} tickLine={false} />
                   <YAxis stroke="#475569" fontSize={11} tickLine={false} domain={['auto', 'auto']} />

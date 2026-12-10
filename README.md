@@ -1,212 +1,130 @@
-# Assetra — AI-Powered Financial Analysis & Investment Simulation Platform
+# Assetra — Multi-Asset Financial Analysis & Investment Simulation Platform
 
 > **LEARN → ANALYZE → SIMULATE → UNDERSTAND**  
-> An educational, decision-support platform designed to help learners and retail investors demystify financial assets, analyze investment risks quantitatively, simulate virtual portfolios without real money, compare hypothetical scenarios, and understand results through AI explanations.
+> An educational financial analytics, portfolio simulation, and Time ROI workbench designed for students and retail learners across **18 real-market assets in 6 asset classes** with **~5 years of historical data** — with zero real money, zero brokerage order execution, and clear non-advisory guardrails.
+
+For a full code-verified engineering, data, formula, ML, security, and claims audit, see [`docs/PROJECT_REPORT.md`](docs/PROJECT_REPORT.md).
 
 ---
 
-## ⚠️ Important Educational Disclaimers & Safety Guardrails
+## Important Educational Disclaimers & Guardrails
 
-- **Zero Real Money:** Assetra does not process, accept, or hold real currency.
-- **No Trade Execution:** No live trades or broker connections exist.
-- **No Guaranteed Returns:** Financial returns cannot be guaranteed. Historical simulations do not predict future market movements with certainty.
-- **Academic Decision-Support:** All outputs and AI interpretations are for educational purposes, not certified financial advice.
-- **Clearly Labeled Datasets:** All historical price series and market statistics are simulated educational datasets.
+- **No Real Money:** Assetra does not accept, hold, or transfer real currency or crypto.
+- **No Trade Execution:** No buy/sell orders are placed on any exchange or brokerage.
+- **Not Investment Advice:** Assetra is not registered under SEBI, SEC, or FCA. Plan rules, backtests, and AI tutor explanations are strictly educational.
+- **No Guaranteed Returns:** Historical CAGR (`past data`) and bootstrap outcome ranges (`p10`/`p50`/`p90`) are hypothetical and never predict future performance.
+- **Honest Data Labeling:** Historical database series are labeled **`Real data`** (fetched from public `yfinance` and AMFI `mfapi.in` endpoints, or `Demo data` if synthetic fallback is active), while live quote tickers distinguish **`Live`** (`< 5s` public Coinbase Exchange WebSocket for crypto), **`Delayed`** (`30s`-cached `yfinance`/REST polls), **`Market closed`**, and **`NAV updated daily`** (AMFI Mutual Funds).
 
 ---
 
-## 🏛️ Technology Stack
+## Tech Stack
 
 | Layer | Technologies | Role |
 | :--- | :--- | :--- |
-| **Frontend** | React 18, Tailwind CSS, Vite | Responsive FinTech dark-mode UI with sidebar navigation |
-| **Data Visualization** | Recharts, Lucide React | Interactive performance curves, allocation donuts, risk bars |
-| **Backend API** | Python, FastAPI, Uvicorn | High-performance RESTful API with automated `/docs` |
-| **Quantitative Engine**| Pandas, NumPy | Exact mathematical calculations of CAGR, volatility, Sharpe, VaR, HHI |
-| **Database** | SQLite, SQLAlchemy | Persistent storage for assets, 252-day historical prices, virtual portfolios |
-| **AI Layer** | Gemini API & Offline Financial Engine | Beginner-friendly natural language interpretation of calculated metrics |
+| **Frontend** | React 18, React Router 7, Tailwind CSS, Vite | Dark-green (`#07110D`) / Emerald (`#10B981`) / Purple (`#7C3AED`) SPA with push-to-expand desktop sidebar & mobile drawer |
+| **Charts & Icons** | Recharts, Lucide React | Debounced resize charts, 1D intraday & 5Y candlesticks, allocation donuts, risk & cluster plots |
+| **Backend API** | Python 3.10+, FastAPI, Uvicorn, Pydantic | REST APIs, SSE live quote / plan / AI streams, OpenAPI docs at `/docs` |
+| **Quant, Plan & ML** | NumPy, Pandas, scikit-learn | Arithmetic-return CAGR/Volatility/Sharpe/MDD/VaR/HHI, rule-based Personalized Plan + bootstrap, K-Means (`k=3`), walk-forward Ridge volatility |
+| **Database** | SQLite, SQLAlchemy (`backend/assetra.db`) | 10 tables covering 18 assets, ~5Y `historical_prices`, portfolios, plans, watchlist, AI chats, and Time ROI activities |
+| **AI Layer** | OpenRouter (`OPENROUTER_API_KEY`, `OPENROUTER_MODEL`) + Offline Engine | Portfolio- & Time-ROI-grounded educational tutor with automatic Offline fallback |
 
 ---
 
-## 🌟 Key Application Features
+## Key Features & Views (12 Sidebar Pages + Consent Gate & Local Sign-In)
 
-### 1. Modern Financial Dashboard
-- **Total Virtual Portfolio Value:** Real-time tracking of capital gains/losses based on simulated price series.
-- **Asset Allocation:** Interactive Recharts Donut chart visualizing distribution across Stocks, Gold, Mutual Funds, Currencies, and Crypto.
-- **Historical Performance Curve:** 252-day business day backtest chart overlaid against an equal-weighted benchmark.
-- **Quantitative Risk Cards:** Volatility percentage, 95% 1-day Value at Risk (VaR), Sharpe Ratio, and Herfindahl concentration index.
-- **Simulated Market Overview:** Daily top gainers, category volatility benchmarks, and saved simulation histories.
-
-### 2. Financial Information Hub (Explore Assets)
-- Categorized view across 5 major asset classes:
-  - **Stocks & Equities:** Reliance, TCS, Infosys, HDFC Bank, Apple Inc.
-  - **Gold & Bullion:** Sovereign Gold Bond (SGB) Benchmark, Nippon India Gold BeES ETF.
-  - **Mutual Funds & ETFs:** Nifty 50 Index Fund, Parag Parikh Flexi Cap, HDFC Mid-Cap.
-  - **Currencies / Forex:** USD/INR, EUR/INR.
-  - **Cryptocurrencies:** Bitcoin (BTC), Ethereum (ETH), Solana (SOL).
-- Detailed modal with 252-day historical price chart, P/E, 1Y volatility, 3Y CAGR, maximum drawdown, and one-click "Add to Simulator".
-
-### 3. Quantitative Risk Analysis Engine
-- **Calculated Strictly in Python:** No invented numbers.
-- **Annualized Volatility (σ):** Standard deviation of daily log returns scaled by $\sqrt{252}$.
-- **Value at Risk (VaR 95%):** Statistical downside threshold calculated on historical percentiles.
-- **Herfindahl-Hirschman Index (HHI):** Rigorous concentration score mapped to a 0–100 Diversification Gauge.
-- **Asset Risk Contribution:** Bar chart contrasting capital allocation weight against each asset's marginal variance contribution.
-- **Pearson Correlation Heatmap:** Pairwise matrix displaying inverse hedges (e.g. Gold) vs high positive co-movements.
-
-### 4. Virtual Portfolio Simulator
-- Input custom virtual investment capital (e.g., ₹10,000, ₹50,000, ₹100,000).
-- Dynamically adjust weights via responsive sliders and numerical inputs.
-- Automatically computes virtual allocation value (Amount × Weight) and fractional units.
-- **100% Allocation Validation:** Real-time validation warning with an **Auto-Balance to 100%** helper.
-- Instant NumPy backtesting and persistence to SQLite database.
-
-### 5. What-If Scenario Analysis
-- Head-to-head comparison between two hypothetical strategies (e.g., Balanced All-Weather vs Aggressive High-Beta).
-- Overlaid dual-line performance backtest curves.
-- Delta metric table comparing CAGR, Volatility, Sharpe ratio, and Max Drawdown.
-- AI-synthesized comparative summary explaining trade-offs.
-
-### 6. AI Financial Assistant & Tutor
-- Context-aware responses grounded in calculated portfolio metrics.
-- Pre-populated questions:
-  - *"What is portfolio diversification?"*
-  - *"Why is my portfolio considered risky?"*
-  - *"Explain volatility in simple terms."*
-  - *"What are the risks of investing heavily in cryptocurrency?"*
-- Built-in **Intelligent Financial Reasoning Engine** guarantees rich, contextual responses even without an external API key!
+1. **Advisory Consent Gate & Optional Learner Sign-In (`/login`):** Mandatory 3-checkbox educational & data-transparency consent before entering `/dashboard`. Optional client-side learner profile stored in `localStorage` only.
+2. **Executive Financial Dashboard (`/dashboard`):** **Beginner** (5 core essentials) vs **Detailed** toggle, status chips (`Good` / `Okay` / `Watch out`), `(i)` tooltips, Backtest vs Today's value comparison, SQLite Watchlist, and historical equity curve vs equal-weight benchmark.
+3. **Personalized Educational Plan (`/plan`):** Validates virtual capital (`₹1,000+`), risk tier (`Low`, `Moderate`, `High`), and horizon (`1–10` years). Streams 6 real generation stages, enforces a `35%` single-asset cap and crypto tier caps (`0%` / `5%` / `10%`), excludes Forex by default (allowed via manual Swap/Add), handles whole-share Indian stock affordability, computes a 600-path 5-day block bootstrap outcome range, and persists saved plans in SQLite with Remove / Swap / Add & Open in Simulator.
+4. **Explore Assets (`/assets`):** Covers all **18 assets across 6 asset classes** with search, category filters, Watchlist pinning, pluggable quote streaming via SSE (`/api/quotes/stream`), and interactive `1D` (`5m` intraday) to `5Y` Line/Candlestick modals.
+5. **Portfolio Simulator (`/simulator`):** Build custom `INR` or `USD` portfolios by percentage weight or currency amount, enforcing whole-unit rounding (`allow_fractional=False` on NSE equities & `GOLDBEES`) and leftover cash residuals.
+6. **Scenario Comparison (`/scenarios`):** Side-by-side Portfolio A vs Portfolio B backtests, metric deltas, and curated presets.
+7. **Quantitative Risk Analysis (`/risk`):** Multi-calendar (`252` / `260` / `365`) LOCF price alignment, Euler marginal risk contributions, VaR (95% 1-Day), HHI diversification, and Pearson correlation heatmap.
+8. **Time ROI (`/time-roi`) & Productivity (`/productivity`):** SQLite-backed activity tracker (`productive_hours / total_hours × 100`), output/hour analytics, 7-day trend, and an educational SIP compounding tab.
+9. **ML Insights (`/ml-insights`):** K-Means risk clustering on 4 features (`silhouette` evaluated `k=2..6`, `k=3` fixed for tiers) and expanding-window chronological Ridge volatility forecast vs Naive persistence across all 18 assets.
+10. **AI Assistant (`/assistant`):** Streams responses from **OpenRouter** (`POST https://openrouter.ai/api/v1/chat/completions`, `stream=true`) grounded in active SQLite portfolio metrics, real asset descriptions (clarifying `GOLD_SGB` is a 24K COMEX × USD/INR benchmark, not an actual Sovereign Gold Bond), and Time ROI data. Falls back automatically to the word-boundary-safe Offline engine on missing config or HTTP 401/403/404/429/timeout/empty errors. Includes a hideable conversation drawer (`Clear all` + SQLite history).
+11. **Financial Learning (`/learning`) & Settings (`/settings`):** Guided asset-class study cards, quant formula cards, 6-class Pluggable Price Provider diagnostics, Market Data Refresh, and optional Indian broker daily-token session (in-memory skeleton).
 
 ---
 
-## 📁 Project Structure
+## Data Coverage (18 Assets Across 6 Classes, ~5 Years)
 
-```
-assetra/
-├── backend/
-│   ├── app/
-│   │   ├── __init__.py
-│   │   ├── main.py              # FastAPI application & static file mount
-│   │   ├── database.py          # SQLite engine & session
-│   │   ├── models.py            # SQLAlchemy schema models
-│   │   ├── schemas.py           # Pydantic request/response models
-│   │   ├── seed_data.py         # 15 assets + 3,780 price records generator
-│   │   ├── routers/
-│   │   │   ├── assets.py        # Asset exploration & history
-│   │   │   ├── market.py        # Market overview & category stats
-│   │   │   ├── risk.py          # Portfolio risk & correlation matrix
-│   │   │   ├── simulations.py   # Virtual portfolio simulator
-│   │   │   ├── scenarios.py     # What-If scenario comparison
-│   │   │   └── assistant.py     # AI Assistant endpoint
-│   │   └── services/
-│   │       ├── quant_engine.py  # Pure NumPy/Pandas financial math
-│   │       └── ai_advisor.py    # LLM & offline educational reasoning
-│   ├── requirements.txt         # Python dependencies
-│   └── assetra.db               # SQLite database
-├── frontend/
-│   ├── src/
-│   │   ├── components/          # Sidebar, Header, MetricCard, RiskBadge, etc.
-│   │   ├── views/               # 7 distinct application views
-│   │   ├── services/api.js      # Backend REST client
-│   │   ├── App.jsx              # Main React state & routing
-│   │   ├── main.jsx             # React DOM entry
-│   │   └── index.css            # Tailwind & dark theme styling
-│   ├── dist/                    # Production compiled bundle
-│   ├── package.json             # NPM dependencies
-│   ├── vite.config.js           # Vite dev server configuration
-│   └── tailwind.config.js       # Tailwind FinTech color tokens
-└── README.md
-```
+| Asset Class | Symbols | Historical Source | Calendar (`T_ann`) | Units | Live Quote Behavior |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| **Indian Stocks** | `RELIANCE`, `TCS`, `INFY`, `HDFCBANK` | `yfinance` (`.NS`) | `252` | Whole | `yfinance` (`Delayed`; optional Upstox/Angel One env skeleton) |
+| **US Stocks** | `AAPL`, `MSFT`, `NVDA` | `yfinance` | `252` | Fractional | `yfinance` (`Delayed`; optional Finnhub/Alpaca WS if keyed) |
+| **Gold** | `GOLD_SGB`, `GOLD_BEES` | `yfinance` (`GC=F × INR=X / 31.1035g`, `GOLDBEES.NS`) | `252` | Frac (`GOLD_SGB`), Whole (`GOLD_BEES`) | `yfinance` (`Delayed`; `GOLD_SGB` is a 24K benchmark, not an SGB) |
+| **Mutual Funds** | `NIFTY50_INDEX`, `PARAG_PARIKH_FLEXI`, `HDFC_MIDCAP` | AMFI `mfapi.in` | `252` | Fractional | Static `NAV updated daily` (`animate=False`) |
+| **Forex** | `USDINR`, `EURINR`, `GBPUSD` | `yfinance` spot pairs | `260` | Fractional | `yfinance` (`Delayed`; optional Twelve Data WS if keyed) |
+| **Cryptocurrencies** | `BTC`, `ETH`, `SOL` | `yfinance` (`-USD`) + CoinGecko fallback | `365` | Fractional | Public Coinbase Exchange WebSocket (`0s` cache, `Live < 5s`) + polling fallback |
 
 ---
 
-## 🚀 Installation & Running Locally
+## Quantitative Formulas
+
+Daily asset returns use **simple arithmetic returns** $r_t = (P_t - P_{t-1}) / P_{t-1}$ (scaled by native calendar $T_{\text{ann}} \in \{252, 260, 365\}$; mixed portfolios align via LOCF in `risk.py`):
+
+- **Historical CAGR:** $((V_{\text{end}} / V_{\text{start}})^{1 / \max(N / T_{\text{ann}},\, 0.1)} - 1) \times 100$
+- **Annualized Volatility:** $\text{std}_{\text{sample}}(r, \text{ddof}=1) \times \sqrt{T_{\text{ann}}} \times 100$ (portfolio via $\sqrt{\mathbf{w}^\top (\Sigma_{\text{daily}} T_{\text{ann}}) \mathbf{w}}$)
+- **Sharpe Ratio:** $((\text{CAGR}/100) - 0.065) / \max(\sigma_{\text{ann}}/100, 10^{-4})$
+- **1-Day VaR (95%):** $-\text{Percentile}_{5\%}(r_p) \times 100$
+- **HHI Concentration:** $\sum_i w_i^2$, normalized into a `0–100` Diversification Score
+
+---
+
+## Installation & Running Locally (Windows)
 
 ### Prerequisites
 - **Python 3.10+**
-- **Node.js 18+ & npm**
+- **Node.js 18+** (use `npm.cmd` / `npx.cmd` in PowerShell if `.ps1` script execution is restricted)
 
-### Method 1: Single-Command Full-Stack Run (Recommended)
+### Setup & Launch
 
-Because the frontend is pre-built into `frontend/dist`, running the FastAPI server serves both the REST API and the React web app from a single port!
-
-```bash
-# 1. Navigate to backend
+```powershell
+# 1. Install backend dependencies
 cd backend
+python -m pip install -r requirements.txt
 
-# 2. Install dependencies (if not already installed)
-pip install -r requirements.txt
+# 2. (Optional) Configure environment variables — copy template, never commit .env
+copy .env.example .env
 
-# 3. Launch server
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+# 3. Install frontend dependencies & build production static bundle
+cd ..\frontend
+npm.cmd install
+npm.cmd run build
+
+# 4. Run full-stack FastAPI + built React app on http://127.0.0.1:8000
+cd ..\backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open your browser to:
-- **Interactive Web App:** `http://localhost:8000`
-- **Interactive Swagger API Docs:** `http://localhost:8000/docs`
+You can also launch directly using `start_assetra.bat`. Open `http://127.0.0.1:8000` (Swagger docs at `http://127.0.0.1:8000/docs`).
 
----
+### Environment Variable Names (`backend/.env.example`, leave blank if unused)
+`OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `FINNHUB_API_KEY`, `ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `UPSTOX_API_KEY`, `UPSTOX_API_SECRET`, `UPSTOX_ACCESS_TOKEN`, `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `TWELVE_DATA_API_KEY`.
 
-### Method 2: Development Mode (Vite Hot-Reload)
+### Running Tests
 
-To edit React components with instant hot module replacement:
-
-**Terminal 1 (Backend):**
-```bash
+```powershell
+# Backend pytest suite (stop uvicorn first if SQLite is locked)
 cd backend
-uvicorn app.main:app --reload --port 8000
-```
+python -m pytest -v
 
-**Terminal 2 (Frontend):**
-```bash
+# Frontend Playwright E2E suite (requires uvicorn running on http://127.0.0.1:8000)
+# Mocks OpenRouter via localhost x-assetra-mock-ai header by default; set LIVE_AI_CHECK=1 for live check
 cd frontend
-npm install
-npm run dev
+npx.cmd playwright test --reporter=list
 ```
 
-Open your browser to `http://localhost:3000`. API requests are automatically proxied to port 8000.
+---
+
+## Known Limitations
+
+- **Client-Side-Only Login & Single-User SQLite:** Learner sign-in uses browser `localStorage` only; all SQLite tables and CORS (`*`) assume single-user local execution.
+- **OpenRouter Free-Tier Constraints:** Free models have external rate/daily quotas (HTTP `429`) and may occasionally return empty stream text, triggering automatic Offline fallback.
+- **Optional Paid Feeds & Broker Skeleton:** Finnhub/Alpaca, Twelve Data, and Upstox/Angel One providers require external keys; `IndianBrokerProvider.connect()` currently holds credentials and an in-memory daily token as a structural skeleton without an upstream broker WebSocket transport.
+- **ML Validation Overlap:** Walk-forward volatility evaluates every 5 trading days over a 21-day target horizon (adjacent test targets overlap by 16 days), and K-Means fixes `k=3` for UI tiers even when higher `k` yields a higher silhouette score.
 
 ---
 
-## 🧠 Optional: Enabling Google Gemini API
-
-The platform includes a built-in Intelligent Educational Financial Reasoning Engine that works 100% offline without any API keys.
-
-If you want live generative responses from Google Gemini 2.5:
-1. Obtain an API key from [Google AI Studio](https://aistudio.google.com/).
-2. Set the environment variable:
-   ```bash
-   # Windows PowerShell
-   $env:GEMINI_API_KEY = "your-api-key-here"
-
-   # Windows Command Prompt
-   set GEMINI_API_KEY=your-api-key-here
-
-   # Linux / macOS
-   export GEMINI_API_KEY="your-api-key-here"
-   ```
-3. Restart the backend server.
-
----
-
-## 📊 Quantitative Formulas Reference
-
-1. **Compound Annual Growth Rate (CAGR):**
-   $$\text{CAGR} = \left(\frac{P_{\text{end}}}{P_{\text{start}}}\right)^{\frac{252}{N}} - 1$$
-
-2. **Annualized Volatility:**
-   $$\sigma_{\text{ann}} = \text{std}(r_{\text{daily}}) \times \sqrt{252} \times 100\%$$
-
-3. **Sharpe Ratio:**
-   $$\text{Sharpe} = \frac{\text{CAGR} - R_f}{\sigma_{\text{ann}}}$$
-   *(where $R_f = 6.5\%$ sovereign benchmark)*
-
-4. **Herfindahl-Hirschman Concentration Index (HHI):**
-   $$\text{HHI} = \sum_{i=1}^k w_i^2 \quad \text{where} \quad \sum w_i = 1$$
-
-5. **Value at Risk (VaR 95% 1-Day):**
-   $$\text{VaR}_{95\%} = -\text{Percentile}_{5\%}(r_p) \times \text{Portfolio Value}$$
-
----
-
-## 🎓 Educational License
-Assetra is open-source educational software created for academic instruction, student demonstrations, and financial literacy.
+## Educational License
+Assetra is educational open-source software created for academic instruction, student demonstrations, and financial literacy.

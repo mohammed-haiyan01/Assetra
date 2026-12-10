@@ -324,3 +324,16 @@ def test_coingecko_fallback_when_yfinance_fails(monkeypatch):
     assert len(records) >= 30
     assert all(pt["data_source"] == "real" for pt in records)
 
+
+def test_market_overview_honest_notice_and_no_hardcoded_sentiment():
+    """Market overview reports real historical series, no hardcoded 62 sentiment, and no dead Gemini hook."""
+    from app.services import plan_engine
+
+    r = _req("GET", "/api/market/overview")
+    assert r.status_code == 200
+    body = r.json()
+    assert "real historical series" in body["data_notice"]
+    assert "live market series" not in body["data_notice"].lower()
+    assert "market_sentiment_index" not in body
+    assert not hasattr(plan_engine, "_maybe_rephrase_reason_with_llm")
+

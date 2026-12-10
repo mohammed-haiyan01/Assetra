@@ -193,7 +193,7 @@ export default function ProductivityView({
           </div>
 
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={120}>
               <BarChart data={weeklyTrend}>
                 <XAxis dataKey="day" stroke="#64748b" fontSize={11} tickLine={false} />
                 <YAxis stroke="#64748b" fontSize={11} tickLine={false} />
@@ -217,7 +217,7 @@ export default function ProductivityView({
           </div>
 
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={120}>
               <AreaChart data={weeklyTrend}>
                 <defs>
                   <linearGradient id="weeklyRoiGrad" x1="0" y1="0" x2="0" y2="1">
@@ -247,7 +247,7 @@ export default function ProductivityView({
           </div>
 
           <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={120}>
               <BarChart data={activities}>
                 <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} />
                 <YAxis stroke="#64748b" fontSize={11} tickLine={false} />
@@ -272,7 +272,7 @@ export default function ProductivityView({
           </div>
 
           <div className="h-36 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={120}>
               <BarChart data={prodSplitData} layout="vertical">
                 <XAxis type="number" stroke="#64748b" fontSize={11} tickLine={false} />
                 <YAxis type="category" dataKey="name" stroke="#94a3b8" fontSize={11} width={135} tickLine={false} />

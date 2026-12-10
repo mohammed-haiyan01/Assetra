@@ -75,7 +75,5 @@ def get_market_overview(db: Session = Depends(get_db)):
         "top_gainers": top_gainers,
         "top_losers": top_losers,
         "category_summary": category_summary,
-        "market_sentiment_index": 62,
-        "market_sentiment_label": "Constructive Multi-Asset Risk Appetite",
-        "data_notice": f"{real_count} live market series (yfinance/AMFI) and {synthetic_count} synthetic demo series."
+        "data_notice": f"{real_count} real historical series (yfinance/AMFI) and {synthetic_count} synthetic demo series.",
     }

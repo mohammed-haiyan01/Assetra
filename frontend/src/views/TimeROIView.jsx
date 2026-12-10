@@ -443,7 +443,7 @@ export default function TimeROIView({ currentPortfolio, onAskAI }) {
 
               <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-4">
                 <div className="sm:col-span-6 h-56 w-full" data-testid="time-allocation-donut">
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height="100%" debounce={120}>
                     <PieChart>
                       <Pie
                         data={activities}
@@ -879,7 +879,7 @@ export default function TimeROIView({ currentPortfolio, onAskAI }) {
                 </div>
               </div>
               <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" debounce={120}>
                   <AreaChart data={projection}>
                     <defs>
                       <linearGradient id="roiGrad" x1="0" y1="0" x2="0" y2="1">

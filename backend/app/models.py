@@ -133,7 +133,7 @@ class AIMessage(Base):
     conversation_id = Column(Integer, ForeignKey("ai_conversations.id"), index=True, nullable=False)
     role = Column(String(20), nullable=False)  # "user" or "assistant"
     content = Column(Text, nullable=False)
-    mode = Column(String(20), default="offline")  # "gemini" or "offline"
+    mode = Column(String(20), default="offline")  # "openrouter" or "offline"
     concepts_json = Column(Text, default="[]")
     followups_json = Column(Text, default="[]")
     created_at = Column(DateTime, default=datetime.utcnow)

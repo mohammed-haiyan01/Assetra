@@ -184,7 +184,7 @@ export const api = {
 
   async getAssistantStatus() {
     const res = await fetch(`${API_BASE}/assistant/status`);
-    if (!res.ok) return { gemini_key_present: false, fallback_hint: '' };
+    if (!res.ok) return { provider: 'offline', effective_mode: 'offline', openrouter_key_present: false, fallback_hint: '' };
     return res.json();
   },
 

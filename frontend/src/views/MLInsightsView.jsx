@@ -322,7 +322,7 @@ export default function MLInsightsView({ assets = [], onAskAI }) {
               </div>
 
               <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" debounce={120}>
                   <ScatterChart margin={{ top: 10, right: 20, bottom: 20, left: 10 }}>
                     <CartesianGrid stroke="#1B3B2F" strokeDasharray="3 3" />
                     <XAxis
@@ -608,7 +608,7 @@ export default function MLInsightsView({ assets = [], onAskAI }) {
               </div>
 
               <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" debounce={120}>
                   <LineChart data={forecastData.test_series || []}>
                     <CartesianGrid stroke="#1B3B2F" strokeDasharray="3 3" />
                     <XAxis dataKey="date" stroke="#64748b" fontSize={10} tickLine={false} />

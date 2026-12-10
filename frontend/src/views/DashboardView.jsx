@@ -497,7 +497,7 @@ export default function DashboardView({
 
           <div className="h-64 w-full">
             {backtestData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" debounce={120}>
                 <AreaChart data={backtestData}>
                   <defs>
                     <linearGradient id="colorPort" x1="0" y1="0" x2="0" y2="1">
@@ -541,7 +541,7 @@ export default function DashboardView({
           </div>
 
           <div className="h-48 w-full flex items-center justify-center">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={120}>
               <PieChart>
                 <Pie
                   data={categoryData}

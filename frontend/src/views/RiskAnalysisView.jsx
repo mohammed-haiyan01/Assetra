@@ -240,7 +240,7 @@ export default function RiskAnalysisView({
           </div>
 
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={120}>
               <BarChart data={contributions} layout="vertical" margin={{ left: 20, right: 20, top: 10, bottom: 10 }}>
                 <XAxis type="number" stroke="#475569" fontSize={11} domain={[0, 'auto']} />
                 <YAxis dataKey="symbol" type="category" stroke="#94a3b8" fontSize={11} width={90} />

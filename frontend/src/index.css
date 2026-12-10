@@ -3,6 +3,9 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
   body {
     background-color: #07110D;
     color: #f1f5f9;
@@ -129,11 +132,74 @@
   animation: planFadeIn 0.35s ease-out both;
 }
 
+/* Smooth sidebar overlay open/close, label fade/slide, and item highlight transitions */
+.assetra-sidebar-shell {
+  transition-property: width;
+  transition-duration: 250ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.assetra-main-push {
+  transition-property: margin-left, width;
+  transition-duration: 250ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.assetra-sidebar-drawer {
+  transition-property: transform;
+  transition-duration: 250ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.assetra-sidebar-overlay {
+  transition-property: opacity;
+  transition-duration: 250ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.assetra-sidebar-label {
+  white-space: nowrap;
+  overflow: hidden;
+  transition-property: opacity, transform;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.assetra-sidebar-label-open {
+  opacity: 1;
+  transform: translateX(0);
+  transition-duration: 180ms;
+  transition-delay: 75ms;
+}
+
+.assetra-sidebar-label-closed {
+  opacity: 0;
+  transform: translateX(-6px);
+  transition-duration: 90ms;
+  transition-delay: 0ms;
+  pointer-events: none;
+}
+
+.assetra-sidebar-item {
+  transition-property: background-color, color, border-color;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
     scroll-behavior: auto !important;
+  }
+
+  .assetra-sidebar-shell,
+  .assetra-main-push,
+  .assetra-sidebar-drawer,
+  .assetra-sidebar-overlay,
+  .assetra-sidebar-label,
+  .assetra-sidebar-item {
+    transition: none !important;
   }
 }

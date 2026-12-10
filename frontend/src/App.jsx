@@ -53,6 +53,7 @@ export default function App() {
       return false;
     }
   });
+  const [sidebarExpandedDesktop, setSidebarExpandedDesktop] = useState(() => sidebarPinned);
   const [isTouchOnly, setIsTouchOnly] = useState(() => {
     try {
       return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(hover: none)')?.matches);
@@ -234,7 +235,7 @@ export default function App() {
 
   return (
     <LiveQuotesProvider enabled={consentAccepted && !loading && !error}>
-      <div className="flex min-h-screen w-full bg-[#07110D] font-sans antialiased text-slate-100">
+      <div className="min-h-screen w-full overflow-x-hidden bg-[#07110D] font-sans antialiased text-slate-100">
       {/* Desktop Hover/Pin Sidebar + Mobile (<768px / hover:none) Slide-Out Drawer */}
       <Sidebar
         isPinned={sidebarPinned}
@@ -242,12 +243,18 @@ export default function App() {
         isTouchOnly={isTouchOnly}
         mobileOpen={mobileMenuOpen}
         setMobileOpen={setMobileMenuOpen}
+        onExpandedChange={setSidebarExpandedDesktop}
       />
 
-      {/* Main Content Area: overlay on hover (stays pl-16), shifts to pl-64 only when pinned */}
+      {/* Main Content Area: shifts & resizes smoothly in lockstep with desktop sidebar; mobile stays full width */}
       <div
-        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out motion-reduce:transition-none ${
-          isTouchOnly ? 'pl-0' : sidebarPinned ? 'md:pl-64' : 'md:pl-16'
+        data-testid="main-content-shell"
+        className={`flex flex-col min-h-screen min-w-0 assetra-main-push ${
+          isTouchOnly
+            ? 'ml-0 w-full'
+            : sidebarExpandedDesktop
+              ? 'ml-0 w-full md:ml-64 md:w-[calc(100%-16rem)]'
+              : 'ml-0 w-full md:ml-16 md:w-[calc(100%-4rem)]'
         }`}
       >
         {showBanner && <EducationalBanner />}
@@ -267,7 +274,7 @@ export default function App() {
           }}
         />
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
           <div className="max-w-7xl mx-auto">
             {loading ? (
               <div className="h-96 flex flex-col items-center justify-center gap-3">
